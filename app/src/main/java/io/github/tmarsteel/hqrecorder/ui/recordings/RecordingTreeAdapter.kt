@@ -98,6 +98,16 @@ class RecordingTreeAdapter(
             view.isClickable = false
         }
 
+        if (node is SessionNode) {
+            view.setOnLongClickListener {
+                listener.onSessionLongPress(node, it)
+                true
+            }
+        } else {
+            view.setOnLongClickListener(null)
+            view.isLongClickable = false
+        }
+
         return view
     }
 
@@ -138,5 +148,6 @@ class RecordingTreeAdapter(
 
     interface Listener {
         fun onShare(node: RecordingNode)
+        fun onSessionLongPress(session: SessionNode, anchor: View)
     }
 }

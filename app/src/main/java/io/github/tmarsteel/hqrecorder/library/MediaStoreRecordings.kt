@@ -218,6 +218,39 @@ object MediaStoreRecordings {
     internal data class PlannedLegacySession(val name: String, val startedAt: LocalDateTime, val moves: List<PlannedMove>)
     internal data class PlannedMove(val track: StoredTrack, val relativePath: String, val displayName: String)
 
+    /**
+     * Permanently deletes all recordings of [session] from the device and removes it from [library].
+     *
+     * @return the number of tracks that could not be deleted; if not 0, the session is kept
+     */
+    fun deleteSession(context: Context, library: RecordingLibrary, session: SessionNode): Int {
+        synchronized(writeLock) {
+            // includes takes that were stored after the session was loaded
+            val tracksOnDisk = queryOwnedTracks(context).filter { track ->
+                track.location?.let {
+                    it.project.equals(session.project, ignoreCase = true) && it.session.equals(session.name, ignoreCase = true)
+                } ?: false
+            }
+            val trackUris = (session.allTracks.map { it.stored.uri } + tracksOnDisk.map { it.uri }).distinct()
+
+            var nFailed = 0
+            for (uri in trackUris) {
+                try {
+                    context.contentResolver.delete(uri, null, null)
+                }
+                catch (e: Exception) {
+                    Log.e(LOG_TAG, "Failed to delete $uri", e)
+                    nFailed++
+                }
+            }
+            if (nFailed == 0) {
+                library.deleteSession(session.project, session.name)
+            }
+            Log.i(LOG_TAG, "Deleted session ${session.path} (${trackUris.size - nFailed} of ${trackUris.size} tracks)")
+            return nFailed
+        }
+    }
+
     private fun relativePathOf(project: String, session: String, take: String): String {
         return "$ROOT_RELATIVE_PATH$project/$session/$take/"
     }

@@ -140,6 +140,21 @@ class RecordingLibrary private constructor(appContext: Context) {
     }
 
     /**
+     * Forgets about a session. Doesn't touch any recordings, see [MediaStoreRecordings.deleteSession].
+     */
+    @Synchronized
+    fun deleteSession(projectName: String, sessionName: String) {
+        val state = persisted
+        val project = state.findProject(projectName) ?: return
+        val selectionIsDeleted = project.selectedSession.equals(sessionName, ignoreCase = true)
+        persisted = state.withProject(project.copy(
+            sessions = project.sessionsOrEmpty.filterNot { it.name.equals(sessionName, ignoreCase = true) },
+            selectedSession = project.selectedSession.takeUnless { selectionIsDeleted },
+            selectedSessionAtEpochMillis = project.selectedSessionAtEpochMillis.takeUnless { selectionIsDeleted },
+        ))
+    }
+
+    /**
      * Makes sure a session found on disk is known, without changing the current project.
      */
     @Synchronized

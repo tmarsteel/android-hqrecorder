@@ -131,6 +131,30 @@ class MediaStoreHierarchyTest {
         assertTrue(trackShare.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
     }
 
+    @Test
+    fun deletesSessionWithAllItsRecordings() {
+        val now = LocalDateTime.now()
+        library.selectProject("Test Band")
+        val target = library.resolveRecordingTarget(now)
+        MediaStoreRecordings.storeTake(context, target, null, listOf(tempWav(1) to "Vocals"), onTrackStored = File::delete)
+        val otherSession = library.createSession("Test Band", "Other")!!
+        MediaStoreRecordings.storeTake(context, RecordingTarget("Test Band", otherSession), null, listOf(tempWav(2) to "Vocals"), onTrackStored = File::delete)
+        library.selectSession(target.session)
+
+        val session = RecordingTree.load(context).projects.single { it.name == "Test Band" }.sessions.single { it.name == target.session }
+        // stored after loading the tree, must be deleted nonetheless
+        MediaStoreRecordings.storeTake(context, target, null, listOf(tempWav(3) to "Vocals"), onTrackStored = File::delete)
+
+        assertEquals(0, MediaStoreRecordings.deleteSession(context, library, session))
+
+        val remaining = MediaStoreRecordings.queryOwnedTracks(context).map { it.relativePath + it.displayName }
+        assertEquals(listOf("${MediaStoreRecordings.ROOT_RELATIVE_PATH}Test Band/Other/Take 001/Vocals.wav"), remaining)
+        val sessions = RecordingTree.load(context).projects.single { it.name == "Test Band" }.sessions.map { it.name }
+        assertEquals(listOf("Other"), sessions)
+        assertEquals("the explicit selection of the deleted session is gone", "Other", library.currentTarget(now).session)
+        assertEquals(false, library.currentTarget(now).sessionSelectedExplicitly)
+    }
+
     private fun insertLegacyRecording(displayName: String, seed: Int): Uri {
         val uri = context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)

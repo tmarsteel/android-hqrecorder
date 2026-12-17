@@ -4,11 +4,13 @@ import android.content.Intent
 import android.os.Bundle
 import android.text.format.Formatter
 import android.util.Log
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
@@ -17,8 +19,11 @@ import com.google.android.material.snackbar.Snackbar
 import io.github.tmarsteel.hqrecorder.R
 import io.github.tmarsteel.hqrecorder.databinding.FragmentRecordingsBinding
 import io.github.tmarsteel.hqrecorder.library.HierarchyExporter
+import io.github.tmarsteel.hqrecorder.library.MediaStoreRecordings
+import io.github.tmarsteel.hqrecorder.library.RecordingLibrary
 import io.github.tmarsteel.hqrecorder.library.RecordingNode
 import io.github.tmarsteel.hqrecorder.library.RecordingTree
+import io.github.tmarsteel.hqrecorder.library.SessionNode
 import io.github.tmarsteel.hqrecorder.library.TrackNode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -136,6 +141,57 @@ class RecordingsFragment : Fragment(), RecordingTreeAdapter.Listener {
             }
         }
         progressDialog?.show()
+    }
+
+    override fun onSessionLongPress(session: SessionNode, anchor: View) {
+        PopupMenu(requireContext(), anchor, Gravity.END).apply {
+            menu.add(R.string.recordings_session_delete).setOnMenuItemClickListener {
+                confirmDeleteSession(session)
+                true
+            }
+            show()
+        }
+    }
+
+    private fun confirmDeleteSession(session: SessionNode) {
+        val message = if (session.takes.isEmpty()) {
+            getString(R.string.recordings_session_delete_confirm_empty)
+        } else {
+            resources.getQuantityString(R.plurals.recordings_session_delete_confirm, session.takes.size, session.takes.size)
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle(getString(R.string.recordings_session_delete_confirm_title, session.name))
+            .setMessage(message)
+            .setPositiveButton(R.string.recordings_session_delete_confirm_button) { _, _ -> deleteSession(session) }
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .show()
+    }
+
+    private fun deleteSession(session: SessionNode) {
+        val context = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val nFailed = try {
+                withContext(Dispatchers.IO) {
+                    MediaStoreRecordings.deleteSession(context, RecordingLibrary.get(context), session)
+                }
+            }
+            catch (e: CancellationException) {
+                throw e
+            }
+            catch (e: Exception) {
+                Log.e(javaClass.name, "Failed to delete session ${session.path}", e)
+                -1
+            }
+            _binding?.let { binding ->
+                val message = if (nFailed == 0) {
+                    getString(R.string.recordings_session_deleted, session.name)
+                } else {
+                    getString(R.string.recordings_session_delete_failed)
+                }
+                Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
+            }
+            triggerRefresh()
+        }
     }
 
     private inner class ExportProgressDialog(node: RecordingNode) {
