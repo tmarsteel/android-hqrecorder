@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.os.Messenger
 import android.util.Log
+import io.github.tmarsteel.hqrecorder.library.RecordingTarget
 import io.github.tmarsteel.hqrecorder.util.convertSampleToFloat32
 import io.github.tmarsteel.hqrecorder.util.extractSampleBytes
 import java.io.Closeable
@@ -57,6 +58,7 @@ class TakeRecorderRunnable private constructor(
         Log.i(javaClass.name, "Starting to listen")
         try {
             var currentTakeStartedAtNanos: Long = 0
+            var currentTakeTarget: RecordingTarget? = null
             listenLoop@while (true) {
                 buffer.clear()
                 val readResult = audioRecord.read(buffer, buffer.capacity(), AudioRecord.READ_NON_BLOCKING)
@@ -99,6 +101,7 @@ class TakeRecorderRunnable private constructor(
                                 it.finishTake()
                             },
                             finishedAt,
+                            currentTakeTarget!!,
                         )
                         isRecording = false
                     } else {
@@ -108,6 +111,9 @@ class TakeRecorderRunnable private constructor(
                     when (nextCommand) {
                         is Command.FinishTake -> {
                             if (nextCommand.startNext) {
+                                currentTakeTarget = checkNotNull(nextCommand.nextTakeTarget) {
+                                    "The target of the next take must be given when starting it"
+                                }
                                 val timestamp = LocalDateTime.now()
                                 trackStates.forEach {
                                     it.startNewTake(timestamp)
@@ -186,7 +192,10 @@ class TakeRecorderRunnable private constructor(
     }
 
     sealed class Command {
-        data class FinishTake(val startNext: Boolean) : Command(), NonBlockingThreadRemoteControl.RcCommand<UnsavedTakeResponse>
+        /**
+         * @param nextTakeTarget where the next take will be stored, required iff [startNext]
+         */
+        data class FinishTake(val startNext: Boolean, val nextTakeTarget: RecordingTarget? = null) : Command(), NonBlockingThreadRemoteControl.RcCommand<UnsavedTakeResponse>
         object StopListening : Command(), NonBlockingThreadRemoteControl.RcCommand<UnsavedTakeResponse>
 
         data class UnsavedTakeResponse(val mover: TakeToMediaStoreMover?)
@@ -268,7 +277,7 @@ class TakeRecorderRunnable private constructor(
 
             val moverData = TakeToMediaStoreMover.TakeFile(
                 writer.targetFile,
-                "${TIMESTAMP_FORMAT.format(takeTimestamp)}_${track.label}.wav",
+                track.label,
             )
 
             fun writeSampleData(src: ByteArray, off: Int, len: Int) {

@@ -2,19 +2,31 @@ package io.github.tmarsteel.hqrecorder.ui.recordings
 
 import android.content.Intent
 import android.os.Bundle
-import android.os.CancellationSignal
-import android.os.OperationCanceledException
-import android.provider.MediaStore
+import android.text.format.Formatter
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.snackbar.Snackbar
 import io.github.tmarsteel.hqrecorder.R
 import io.github.tmarsteel.hqrecorder.databinding.FragmentRecordingsBinding
-import kotlin.concurrent.thread
+import io.github.tmarsteel.hqrecorder.library.HierarchyExporter
+import io.github.tmarsteel.hqrecorder.library.RecordingNode
+import io.github.tmarsteel.hqrecorder.library.RecordingTree
+import io.github.tmarsteel.hqrecorder.library.TrackNode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-class RecordingsFragment : Fragment(), RecordingsTracksAdapter.TrackActionListener {
+class RecordingsFragment : Fragment(), RecordingTreeAdapter.Listener {
 
     private var _binding: FragmentRecordingsBinding? = null
 
@@ -22,17 +34,9 @@ class RecordingsFragment : Fragment(), RecordingsTracksAdapter.TrackActionListen
     // onDestroyView.
     private val binding get() = _binding!!
 
-    private lateinit var trackListAdapter: RecordingsTracksAdapter
-    private var trackListRefreshCancellationSignal: CancellationSignal? = null
-    private var trackListLoadedAtLeastOnce: Boolean = false
-    private var currentRefreshThread: Thread? = null
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        trackListAdapter = RecordingsTracksAdapter(requireContext())
-        trackListAdapter.trackActionListener = this
-    }
+    private lateinit var treeAdapter: RecordingTreeAdapter
+    private var refreshJob: Job? = null
+    private var exportJob: Job? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -40,106 +44,144 @@ class RecordingsFragment : Fragment(), RecordingsTracksAdapter.TrackActionListen
         savedInstanceState: Bundle?
     ): View {
         _binding = FragmentRecordingsBinding.inflate(inflater, container, false)
-        val root: View = binding.root
 
-        binding.recordingsTrackList.adapter = trackListAdapter
+        treeAdapter = RecordingTreeAdapter(requireContext(), this)
+        binding.recordingsTrackList.adapter = treeAdapter
+        binding.recordingsNoItemsInfo.visibility = View.INVISIBLE
 
-        triggerRefresh()
-
-        return root
+        return binding.root
     }
 
     override fun onResume() {
         super.onResume()
 
-        if (!trackListLoadedAtLeastOnce && currentRefreshThread?.isAlive != true) {
-            triggerRefresh()
-        }
-    }
-
-    override fun onShareTrack(track: TrackInfo) {
-        val chooserIntent = Intent.createChooser(
-            Intent().apply {
-                action = Intent.ACTION_SEND
-                putExtra(Intent.EXTRA_STREAM, track.contentUri)
-                type = track.mimeType
-                // implicit grants for ACTION_SEND are deprecated since Android 17 and removed in Android 18
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            },
-            requireContext().getString(R.string.recordings_item_share_choosertitle).format(track.filename),
-        )
-        startActivity(chooserIntent)
+        // takes could have been recorded since the last time, so always refresh
+        triggerRefresh()
     }
 
     private fun triggerRefresh() {
-        trackListRefreshCancellationSignal?.cancel()
-        currentRefreshThread?.interrupt()
-
-        trackListRefreshCancellationSignal = CancellationSignal()
-        trackListAdapter.clear()
-        binding.recordingsNoItemsInfo.visibility = View.INVISIBLE
-        binding.recordingsLoadingBar.visibility = View.VISIBLE
-
-        currentRefreshThread = thread(name = "track-list-refresh", start = true) {
-            val queryFromUri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            val cursor = try {
-                requireContext().contentResolver.query(
-                    queryFromUri,
-                    TrackInfo.COLUMN_NAMES,
-                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ? AND ${MediaStore.MediaColumns.IS_TRASHED} = 0",
-                    arrayOf(requireContext().packageName),
-                    "${MediaStore.MediaColumns.DATE_ADDED} DESC",
-                    trackListRefreshCancellationSignal,
-                )!!
-            }
-            catch (_: InterruptedException) {
-                trackListRefreshCancellationSignal?.cancel()
-                return@thread
-            }
-            catch (_: OperationCanceledException) {
-                return@thread
-            }
-            finally {
-                requireActivity().runOnUiThread {
-                    binding.recordingsLoadingBar.visibility = View.INVISIBLE
-                }
-            }
-
-            requireActivity().runOnUiThread {
-                cursor.use {
-                    if (cursor.moveToFirst()) {
-                        binding.recordingsNoItemsInfo.visibility = View.INVISIBLE
-                    } else {
-                        binding.recordingsNoItemsInfo.visibility = View.VISIBLE
-                        binding.recordingsTrackList.visibility = View.INVISIBLE
-                        return@runOnUiThread
-                    }
-
-                    for (columnIdx in 0 until cursor.columnCount) {
-                        Log.i(javaClass.name, "Column ${cursor.getColumnName(columnIdx)}: ${cursor.getType(columnIdx)}")
-                    }
-
-                    do {
-                        trackListAdapter.add(TrackInfo.fromMediaStoreCursor(cursor, queryFromUri))
-                        cursor.moveToNext()
-                    } while (!cursor.isAfterLast)
-
-                    trackListLoadedAtLeastOnce = true
-                }
-            }
+        refreshJob?.cancel()
+        if (treeAdapter.count == 0) {
+            binding.recordingsLoadingBar.visibility = View.VISIBLE
         }
 
+        val context = requireContext().applicationContext
+        refreshJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    RecordingTree.load(context)
+                }
+                val currentProject = loaded.projects.firstOrNull { it.name.equals(loaded.currentProject, ignoreCase = true) }
+                val currentSession = currentProject?.sessions?.firstOrNull { it.name.equals(loaded.currentSession, ignoreCase = true) }
+                treeAdapter.setTree(
+                    loaded.projects,
+                    currentSession?.key,
+                    expandByDefault = listOfNotNull(currentProject?.key),
+                )
+
+                val isEmpty = loaded.projects.all { it.allTracks.isEmpty() }
+                binding.recordingsNoItemsInfo.visibility = if (isEmpty) View.VISIBLE else View.INVISIBLE
+            }
+            catch (e: CancellationException) {
+                throw e
+            }
+            catch (e: Exception) {
+                Log.e(javaClass.name, "Failed to load recordings", e)
+                Snackbar.make(binding.root, R.string.recordings_load_failed, Snackbar.LENGTH_LONG).show()
+            }
+            finally {
+                _binding?.recordingsLoadingBar?.visibility = View.INVISIBLE
+            }
+        }
     }
 
-    override fun onPause() {
-        super.onPause()
+    override fun onShare(node: RecordingNode) {
+        if (node.allTracks.isEmpty()) {
+            Snackbar.make(binding.root, R.string.recordings_export_nothing, Snackbar.LENGTH_SHORT).show()
+            return
+        }
+        if (exportJob?.isActive == true) {
+            return
+        }
 
-        trackListRefreshCancellationSignal?.cancel()
-        currentRefreshThread?.interrupt()
+        val context = requireContext()
+        val progressDialog = if (node is TrackNode) null else ExportProgressDialog(node)
+        exportJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val shareIntent = HierarchyExporter.buildShareIntent(context.applicationContext, node) { done, total ->
+                    progressDialog?.postProgress(done, total)
+                }
+                progressDialog?.dismiss()
+                startActivity(Intent.createChooser(
+                    shareIntent,
+                    getString(R.string.recordings_item_share_choosertitle, node.name),
+                ))
+            }
+            catch (e: CancellationException) {
+                throw e
+            }
+            catch (e: HierarchyExporter.InsufficientSpaceException) {
+                Snackbar.make(
+                    binding.root,
+                    getString(R.string.recordings_export_no_space, Formatter.formatShortFileSize(context, e.bytesRequired)),
+                    Snackbar.LENGTH_LONG,
+                ).show()
+            }
+            catch (e: Exception) {
+                Log.e(javaClass.name, "Failed to export ${node.path}", e)
+                Snackbar.make(binding.root, R.string.recordings_export_failed, Snackbar.LENGTH_LONG).show()
+            }
+            finally {
+                progressDialog?.dismiss()
+            }
+        }
+        progressDialog?.show()
+    }
+
+    private inner class ExportProgressDialog(node: RecordingNode) {
+        private val progressBar = ProgressBar(requireContext(), null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = PROGRESS_MAX
+            isIndeterminate = true
+        }
+        private val progressText = TextView(requireContext())
+        private val dialog: AlertDialog = AlertDialog.Builder(requireContext())
+            .setTitle(getString(R.string.recordings_export_title, node.name))
+            .setView(LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.VERTICAL
+                val padding = resources.getDimensionPixelSize(R.dimen.activity_horizontal_margin)
+                setPadding(padding, padding, padding, 0)
+                addView(progressBar)
+                addView(progressText)
+            })
+            .setNegativeButton(R.string.dialog_cancel) { _, _ -> exportJob?.cancel() }
+            .setCancelable(false)
+            .create()
+
+        fun show() = dialog.show()
+        fun dismiss() = dialog.dismiss()
+
+        /** may be called from any thread */
+        fun postProgress(bytesDone: Long, bytesTotal: Long) {
+            progressBar.post {
+                progressBar.isIndeterminate = bytesTotal <= 0
+                if (bytesTotal > 0) {
+                    progressBar.progress = ((bytesDone * PROGRESS_MAX) / bytesTotal).toInt()
+                }
+                progressText.text = progressText.context.getString(
+                    R.string.recordings_export_progress,
+                    Formatter.formatShortFileSize(progressText.context, bytesDone),
+                    Formatter.formatShortFileSize(progressText.context, bytesTotal),
+                )
+            }
+        }
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
         _binding = null
+    }
+
+    private companion object {
+        const val PROGRESS_MAX = 1000
     }
 }

@@ -33,8 +33,40 @@
     <string name="stereo">Stereo</string>
     <string name="recordings_metrics">%1$,d Hz %2$dbit</string>
     <string name="recordings_no_items">No recordings stored.</string>
-    <string name="recordings_item_share">Share/export this recording.</string>
-    <string name="recordings_item_share_choosertitle">Share recording %s</string>
+    <string name="recordings_item_share">Share/export %s</string>
+    <string name="recordings_item_share_choosertitle">Share %s</string>
+    <plurals name="recordings_project_summary">
+        <item quantity="one">%d session</item>
+        <item quantity="other">%d sessions</item>
+    </plurals>
+    <plurals name="recordings_session_summary">
+        <item quantity="one">%d take</item>
+        <item quantity="other">%d takes</item>
+    </plurals>
+    <plurals name="recordings_take_summary">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
+    <string name="recordings_current_session_marker">recording here</string>
+    <string name="recordings_summary_separator">" · "</string>
+    <string name="recordings_load_failed">Could not load the recordings.</string>
+    <string name="recordings_export_title">Preparing %s</string>
+    <string name="recordings_export_progress">%1$s of %2$s</string>
+    <string name="recordings_export_failed">Export failed.</string>
+    <string name="recordings_export_no_space">Not enough free space to export (%s needed).</string>
+    <string name="recordings_export_nothing">Nothing recorded here yet.</string>
+
+    <string name="record_target_project">Project: %s</string>
+    <string name="record_target_session">Session: %s</string>
+    <string name="record_target_session_new">Session: new, starts with the next take</string>
+    <string name="record_target_change">Change</string>
+    <string name="record_target_dialog_title">Record into</string>
+    <string name="record_target_new_session">New session in %s…</string>
+    <string name="record_target_new_project">New project…</string>
+    <string name="record_target_new_session_title">New session</string>
+    <string name="record_target_new_project_title">New project</string>
+    <string name="record_target_name_hint">Name</string>
+    <string name="record_target_invalid_name">Please enter a valid name.</string>
 
     <string name="notification_record_channel_name">Record in the background</string>
     <string name="notification_record_ready">Ready to record</string>
@@ -42,6 +74,9 @@
     <string name="notification_record_action_stop">Stop</string>
 
     <string name="error_no_audio_manager">Couldn\'t access the AudioManager API</string>
+
+    <string name="dialog_ok">OK</string>
+    <string name="dialog_cancel">Cancel</string>
 
     <string name="toast_take_saved">Take saved.</string>
     <string name="toast_take_discarded">Take discarded.</string>

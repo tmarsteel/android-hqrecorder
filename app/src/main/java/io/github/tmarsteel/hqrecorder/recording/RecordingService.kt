@@ -15,6 +15,7 @@ import android.util.Log
 import androidx.core.content.getSystemService
 import io.github.tmarsteel.hqrecorder.MainActivity
 import io.github.tmarsteel.hqrecorder.R
+import io.github.tmarsteel.hqrecorder.library.RecordingLibrary
 import io.github.tmarsteel.hqrecorder.util.bytesPerSecond
 import io.github.tmarsteel.hqrecorder.util.minBufferSizeInBytes
 import java.util.*
@@ -479,7 +480,8 @@ class RecordingService : Service() {
                 return StartNewTakeCommand.Response(StartNewTakeCommand.Response.Result.ALREADY_RECORDING)
             }
 
-            listeningRunnable.executeCommandSync(TakeRecorderRunnable.Command.FinishTake(startNext = true))
+            val target = RecordingLibrary.get(applicationContext).resolveRecordingTarget()
+            listeningRunnable.executeCommandSync(TakeRecorderRunnable.Command.FinishTake(startNext = true, nextTakeTarget = target))
             updateNotification(currentlyRecording = true)
             return StartNewTakeCommand.Response(
                 StartNewTakeCommand.Response.Result.RECORDING

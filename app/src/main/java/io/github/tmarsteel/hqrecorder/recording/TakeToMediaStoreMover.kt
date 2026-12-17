@@ -1,12 +1,9 @@
 package io.github.tmarsteel.hqrecorder.recording
 
-import android.content.ContentValues
 import android.content.Context
-import android.provider.MediaStore
-import android.util.Log
+import io.github.tmarsteel.hqrecorder.library.MediaStoreRecordings
+import io.github.tmarsteel.hqrecorder.library.RecordingTarget
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import kotlin.time.Duration
 
 /**
@@ -17,13 +14,19 @@ class TakeToMediaStoreMover(
     private val context: Context,
     private val takeFiles: List<TakeFile>,
     private val finishedAt: Long,
+    /** the session this take belongs to, determined when the take was started */
+    private val target: RecordingTarget,
 ) {
     @Volatile
     private var state = State.MOVABLE
 
+    /** the name of the take once it has been (partially) moved */
+    private var takeName: String? = null
+
     /**
      * @throws TakeDiscardedException
      */
+    @Synchronized
     fun assureFilesAreInMediaStore() {
         if (state == State.DISCARDED) {
             throw TakeDiscardedException()
@@ -31,14 +34,24 @@ class TakeToMediaStoreMover(
 
         state = State.MOVED
 
-        takeFiles
-            .filter { it.dataFile.exists() /* deleted = already moved */ }
-            .forEach(this::moveFileToMediaStore)
+        val remainingFiles = takeFiles.filter { it.dataFile.exists() /* deleted = already moved */ }
+        if (remainingFiles.isEmpty()) {
+            return
+        }
+
+        takeName = MediaStoreRecordings.storeTake(
+            context,
+            target,
+            takeName,
+            remainingFiles.map { it.dataFile to it.trackLabel },
+            onTrackStored = File::delete,
+        )
     }
 
     /**
      * @throws TakeMovedException
      */
+    @Synchronized
     fun discard() {
         if (state == State.MOVED) {
             throw TakeMovedException()
@@ -52,27 +65,10 @@ class TakeToMediaStoreMover(
         return finishedAt + lifetime.inWholeNanoseconds < System.nanoTime()
     }
 
-    private fun moveFileToMediaStore(takeFile: TakeFile) {
-        val mediaStoreValues = ContentValues().apply {
-            put(MediaStore.Audio.Media.DISPLAY_NAME, takeFile.displayNameForMediaStore)
-            put(MediaStore.Audio.Media.IS_RECORDING, 1)
-        }
-        val mediaUri = context.contentResolver.insert(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            mediaStoreValues
-        )!!
-        FileOutputStream(context.contentResolver.openFileDescriptor(mediaUri, "w")!!.fileDescriptor).use { mediaStoreOut ->
-            FileInputStream(takeFile.dataFile).use { tmpFileIn ->
-                tmpFileIn.copyTo(mediaStoreOut)
-            }
-        }
-        Log.i(javaClass.name, "Copied ${takeFile.dataFile.absolutePath} to $mediaUri (${takeFile.dataFile.length()} bytes)")
-        takeFile.dataFile.delete()
-    }
-
     data class TakeFile(
         val dataFile: File,
-        val displayNameForMediaStore: String,
+        /** see [RecordingConfig.InputTrackConfig.label] */
+        val trackLabel: String,
     )
 
     class TakeMovedException : RuntimeException()

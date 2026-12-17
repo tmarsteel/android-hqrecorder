@@ -9,6 +9,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.view.allViews
 import androidx.fragment.app.Fragment
@@ -20,6 +21,8 @@ import com.google.android.material.snackbar.Snackbar
 import io.github.tmarsteel.hqrecorder.MainActivity
 import io.github.tmarsteel.hqrecorder.R
 import io.github.tmarsteel.hqrecorder.databinding.FragmentRecordBinding
+import io.github.tmarsteel.hqrecorder.library.RecordingLibrary
+import io.github.tmarsteel.hqrecorder.library.RecordingNames
 import io.github.tmarsteel.hqrecorder.recording.FinishTakeCommand
 import io.github.tmarsteel.hqrecorder.recording.RecordingService
 import io.github.tmarsteel.hqrecorder.recording.RecordingStatusServiceMessage
@@ -31,8 +34,10 @@ import io.github.tmarsteel.hqrecorder.ui.RecordingConfigViewModel
 import io.github.tmarsteel.hqrecorder.ui.SignalLevelIndicator
 import io.github.tmarsteel.hqrecorder.util.CoroutineServiceCommunicator
 import io.github.tmarsteel.hqrecorder.util.CoroutineServiceCommunicator.Companion.coDoWithService
+import io.github.tmarsteel.hqrecorder.util.showTextInputDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalDateTime
 import java.util.concurrent.LinkedBlockingQueue
 
 class RecordFragment : Fragment() {
@@ -120,6 +125,10 @@ class RecordFragment : Fragment() {
         tracksAdapter = RecordTrackAdapter(requireContext())
         binding.recordTrackList.adapter = tracksAdapter
 
+        binding.recordTargetChangeBt.setOnClickListener {
+            showRecordTargetDialog()
+        }
+
         return root
     }
 
@@ -128,6 +137,62 @@ class RecordFragment : Fragment() {
 
         tracksAdapter.clear()
         recordingConfigViewModel.config?.tracks?.let(tracksAdapter::addAll)
+        refreshRecordTarget()
+    }
+
+    /**
+     * Shows which project and session the next take will be stored in.
+     */
+    private fun refreshRecordTarget() {
+        val binding = _binding ?: return
+        val library = RecordingLibrary.get(requireContext())
+        binding.recordTargetProject.text = getString(R.string.record_target_project, library.currentProject())
+        binding.recordTargetSession.text = library.currentSession()
+            ?.let { getString(R.string.record_target_session, it) }
+            ?: getString(R.string.record_target_session_new)
+    }
+
+    private fun showRecordTargetDialog() {
+        val context = requireContext()
+        val library = RecordingLibrary.get(context)
+        val currentProject = library.currentProject()
+        val otherProjects = library.snapshot().projects
+            .map { it.name }
+            .filterNot { it.equals(currentProject, ignoreCase = true) }
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        val options = listOf(
+            getString(R.string.record_target_new_session, currentProject),
+            getString(R.string.record_target_new_project),
+        ) + otherProjects
+
+        AlertDialog.Builder(context)
+            .setTitle(R.string.record_target_dialog_title)
+            .setItems(options.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> context.showTextInputDialog(
+                        R.string.record_target_new_session_title,
+                        RecordingNames.defaultSessionName(LocalDateTime.now()),
+                    ) { name ->
+                        library.createSession(library.currentProject(), name) ?: showInvalidNameMessage()
+                        refreshRecordTarget()
+                    }
+                    1 -> context.showTextInputDialog(R.string.record_target_new_project_title, "") { name ->
+                        library.selectProject(name) ?: showInvalidNameMessage()
+                        refreshRecordTarget()
+                    }
+                    else -> {
+                        library.selectProject(otherProjects[which - 2])
+                        refreshRecordTarget()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun showInvalidNameMessage() {
+        _binding?.let { binding ->
+            Snackbar.make(binding.root, R.string.record_target_invalid_name, Snackbar.LENGTH_SHORT).show()
+        }
     }
 
     override fun onDestroyView() {
@@ -200,7 +265,12 @@ class RecordFragment : Fragment() {
     private var isRecording = false
     private val bufferForIndicatorUpdate = FloatArray(2)
     private fun onStatusUpdate(update: RecordingStatusServiceMessage) {
+        val startedRecording = !isRecording && update.isRecording
         isRecording = update.isRecording
+        if (startedRecording) {
+            // starting a take can create a new session
+            refreshRecordTarget()
+        }
 
         view?.allViews
             ?.filterIsInstance<SignalLevelIndicator>()
