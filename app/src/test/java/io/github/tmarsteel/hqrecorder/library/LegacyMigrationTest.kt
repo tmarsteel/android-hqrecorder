@@ -16,10 +16,10 @@ class LegacyMigrationTest {
 
         val plan = MediaStoreRecordings.planLegacyMigration(listOf(day2Take1Vocals, day1Take2Vocals, day1Take1Guitar, day1Take1Vocals))
 
-        assertEquals(listOf("20240301T101500", "20240305T200000"), plan.map { it.name })
+        assertEquals(listOf("20240301 101500", "20240305 200000"), plan.map { it.name })
         assertEquals(LocalDateTime.of(2024, 3, 1, 10, 15), plan[0].startedAt)
 
-        val session1 = "${ROOT_RELATIVE_PATH}Unnamed Project/20240301T101500/"
+        val session1 = "${ROOT_RELATIVE_PATH}Unnamed Project/20240301 101500/"
         assertEquals(
             listOf(
                 Triple(day1Take1Vocals, "${session1}Take 001/", "Vocals.wav"),
@@ -29,7 +29,7 @@ class LegacyMigrationTest {
             plan[0].moves.map { Triple(it.track, it.relativePath, it.displayName) },
         )
         assertEquals(
-            listOf(Triple(day2Take1Vocals, "${ROOT_RELATIVE_PATH}Unnamed Project/20240305T200000/Take 001/", "Vocals.wav")),
+            listOf(Triple(day2Take1Vocals, "${ROOT_RELATIVE_PATH}Unnamed Project/20240305 200000/Take 001/", "Vocals.wav")),
             plan[1].moves.map { Triple(it.track, it.relativePath, it.displayName) },
         )
     }
@@ -47,12 +47,12 @@ class LegacyMigrationTest {
 
     @Test
     fun continuesTakeNumbersOfAnInterruptedMigration() {
-        val alreadyMigrated = storedTrack("${ROOT_RELATIVE_PATH}Unnamed Project/20240301T101500/Take 001/", "Vocals.wav")
-        val remaining = storedTrack("Music/", "20240301T101500_Vocals.wav".replace("T", "_"))
+        val alreadyMigrated = storedTrack("${ROOT_RELATIVE_PATH}Unnamed Project/20240301 101500/Take 001/", "Vocals.wav")
+        val remaining = storedTrack("Music/", "20240301_101500_Vocals.wav")
 
         val plan = MediaStoreRecordings.planLegacyMigration(listOf(alreadyMigrated, remaining))
 
-        assertEquals("${ROOT_RELATIVE_PATH}Unnamed Project/20240301T101500/Take 002/", plan.single().moves.single().relativePath)
+        assertEquals("${ROOT_RELATIVE_PATH}Unnamed Project/20240301 101500/Take 002/", plan.single().moves.single().relativePath)
     }
 
     @Test

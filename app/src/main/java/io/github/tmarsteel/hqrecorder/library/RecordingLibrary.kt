@@ -11,7 +11,8 @@ import java.time.ZoneId
  * Keeps track of the projects and sessions the user has set up, including empty ones (the actual audio lives in
  * the MediaStore, see [MediaStoreRecordings]), and of the project new takes are recorded into.
  *
- * New takes always go into the most recently created session of the current project.
+ * New takes go into the session of the current project that was created on the same day (by its creation
+ * timestamp, not its name); if there is none, a new session is created for the day. See [chooseSessionForTake].
  */
 class RecordingLibrary private constructor(appContext: Context) {
     private val preferences: SharedPreferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
@@ -37,12 +38,16 @@ class RecordingLibrary private constructor(appContext: Context) {
     fun currentProject(): String = persisted.currentProjectOrDefault
 
     /**
-     * @return the session that the next take would be recorded into, or `null` if a new one will be created.
+     * @return the session that a take started at [now] would be recorded into, or `null` if a new one will be created.
      */
     @Synchronized
-    fun currentSession(): String? {
+    fun currentSession(now: LocalDateTime = LocalDateTime.now()): String? {
         val state = persisted
-        return state.findProject(state.currentProjectOrDefault)?.latestSession?.name
+        val sessions = state.findProject(state.currentProjectOrDefault)
+            ?.sessionsOrEmpty
+            .orEmpty()
+            .map { SessionInfo(it.name!!, Instant.ofEpochMilli(it.createdAtEpochMillis ?: 0)) }
+        return chooseSessionForTake(sessions, now)?.name
     }
 
     /**
@@ -79,13 +84,13 @@ class RecordingLibrary private constructor(appContext: Context) {
     }
 
     /**
-     * Determines where a take that starts right now goes: the most recent session of the current project. Creates
-     * the project and/or session if they don't exist yet.
+     * Determines where a take that starts at [now] goes, see [currentSession]. Creates the project and/or session
+     * if they don't exist yet.
      */
     @Synchronized
     fun resolveRecordingTarget(now: LocalDateTime = LocalDateTime.now()): RecordingTarget {
         val projectName = selectProject(currentProject())!!
-        val sessionName = currentSession()
+        val sessionName = currentSession(now)
             ?: createSession(
                 projectName,
                 RecordingNames.defaultSessionName(now),
@@ -130,7 +135,6 @@ class RecordingLibrary private constructor(appContext: Context) {
         val sessions: List<PersistedSession>? = null,
     ) {
         val sessionsOrEmpty: List<PersistedSession> get() = sessions.orEmpty().filter { it.name != null }
-        val latestSession: PersistedSession? get() = sessionsOrEmpty.maxByOrNull { it.createdAtEpochMillis ?: 0 }
     }
 
     private data class PersistedSession(
@@ -140,6 +144,20 @@ class RecordingLibrary private constructor(appContext: Context) {
 
     companion object {
         private const val PREFERENCES_NAME = "recording_library"
+
+        /**
+         * @return the session a take started at [now] belongs into: the latest one created on the same calendar day,
+         * or `null` if there is none and a new session should be created.
+         */
+        internal fun chooseSessionForTake(
+            sessions: List<SessionInfo>,
+            now: LocalDateTime,
+            zone: ZoneId = ZoneId.systemDefault(),
+        ): SessionInfo? {
+            return sessions
+                .filter { it.createdAt.atZone(zone).toLocalDate() == now.toLocalDate() }
+                .maxByOrNull { it.createdAt }
+        }
 
         @Volatile
         private var instance: RecordingLibrary? = null

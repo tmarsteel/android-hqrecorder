@@ -21,9 +21,9 @@ object RecordingNames {
     private val WINDOWS_RESERVED_NAMES = Regex("^(CON|PRN|AUX|NUL|COM\\d|LPT\\d)(\\..*)?$", RegexOption.IGNORE_CASE)
 
     /**
-     * ISO 8601 basic format (no colons), because colons are not allowed in file names on Windows.
+     * Date and time without separators (colons are not allowed in file names on Windows), e.g. `20261217 143005`.
      */
-    private val SESSION_NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss", Locale.ROOT)
+    private val SESSION_NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("uuuuMMdd HHmmss", Locale.ROOT)
 
     private val TAKE_NAME_PATTERN = Regex("^Take (\\d+)$", RegexOption.IGNORE_CASE)
 

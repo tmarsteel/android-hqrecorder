@@ -7,8 +7,8 @@ import java.time.LocalDateTime
 
 class RecordingNamesTest {
     @Test
-    fun defaultSessionNameIsIso8601BasicFormat() {
-        assertEquals("20261217T090507", RecordingNames.defaultSessionName(LocalDateTime.of(2026, 12, 17, 9, 5, 7)))
+    fun defaultSessionNameIsDateAndTimeWithoutSeparators() {
+        assertEquals("20261217 090507", RecordingNames.defaultSessionName(LocalDateTime.of(2026, 12, 17, 9, 5, 7)))
     }
 
     @Test
