@@ -24,13 +24,13 @@ data class TrackInfo(
 
         fun fromMediaStoreCursor(cursor: Cursor, queriedFrom: Uri): TrackInfo {
             return TrackInfo(
-                queriedFrom.buildUpon()
+                contentUri = queriedFrom.buildUpon()
                     .appendPath(cursor.getString(COLUMN_NAME_ID))
                     .build(),
-                cursor.getString(COLUMN_NAME_MIME_TYPE),
-                cursor.getString(COLUMN_NAME_FILENAME),
-                cursor.getInt(COLUMN_NAME_BITS_PER_SAMPLE),
-                cursor.getInt(COLUMN_NAME_SAMPLE_RATE),
+                mimeType = cursor.getString(COLUMN_NAME_MIME_TYPE),
+                filename = cursor.getString(COLUMN_NAME_FILENAME),
+                sampleRate = cursor.getInt(COLUMN_NAME_SAMPLE_RATE),
+                bitsPerSample = cursor.getInt(COLUMN_NAME_BITS_PER_SAMPLE),
             )
         }
     }
