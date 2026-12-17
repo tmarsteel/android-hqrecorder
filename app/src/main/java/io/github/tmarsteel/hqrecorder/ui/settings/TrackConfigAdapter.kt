@@ -3,6 +3,7 @@ package io.github.tmarsteel.hqrecorder.ui.settings
 import android.content.Context
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -71,7 +72,9 @@ class TrackConfigAdapter(context: Context) : BaseAdapter() {
     private fun updateTrackById(id: Long, updater: (RecordingConfig.InputTrackConfig) -> RecordingConfig.InputTrackConfig) {
         val position = _trackConfigs.indexOfFirst { it.id == id }
         if (position == -1) {
-            throw NoSuchElementException()
+            // a late UI callback for a track that was removed in the meantime
+            Log.w(javaClass.name, "Ignoring update of removed track $id")
+            return
         }
         _trackConfigs[position] = _trackConfigs[position].let(updater)
     }
@@ -85,18 +88,26 @@ class TrackConfigAdapter(context: Context) : BaseAdapter() {
         val track = getItem(position)
 
         val labelEdit = view.findViewById<EditText>(R.id.settings_track_label)
+        val leftSourceSpinner = view.findViewById<Spinner>(R.id.settings_track_left_source_spinner)
+        val rightSourceSpinner = view.findViewById<Spinner>(R.id.settings_track_right_source_spinner)
+
+        // a recycled view still has the listeners for the track it showed before; they must not see the
+        // values of this track being set
+        (view.getTag(R.id.settings_track_holder_tag) as TrackViewHolder?)?.let { previousHolder ->
+            labelEdit.removeTextChangedListener(previousHolder.labelWatcher)
+        }
+        leftSourceSpinner.onItemSelectedListener = null
+        rightSourceSpinner.onItemSelectedListener = null
+
         labelEdit.setText(track.label)
 
-        val leftSourceSpinner = view.findViewById<Spinner>(R.id.settings_track_left_source_spinner)
         if (leftSourceSpinner.adapter !is SourceChannelAdapter) {
             leftSourceSpinner.adapter = SourceChannelAdapter(parent.context)
         }
         leftSourceSpinner.setSelectedItemByPredicate<Channel> { it == track.leftOrMonoDeviceChannel }
 
         val rightGroup = view.findViewById<View>(R.id.settings_track_right_source_group)
-        val rightSourceSpinner = view.findViewById<Spinner>(R.id.settings_track_right_source_spinner)
         if (track.rightDeviceChannel == null) {
-            rightSourceSpinner.onItemSelectedListener = null
             rightGroup.visibility = View.INVISIBLE
         } else {
             rightGroup.visibility = View.VISIBLE
@@ -109,10 +120,6 @@ class TrackConfigAdapter(context: Context) : BaseAdapter() {
 
         view.findViewById<Button>(R.id.settings_track_delete_button).setOnClickListener {
             removeAt(position)
-        }
-
-        (convertView?.getTag(R.id.settings_track_holder_tag) as TrackViewHolder?)?.let { previousHolder ->
-            labelEdit.removeTextChangedListener(previousHolder.labelWatcher)
         }
 
         val labelWatcher = object : TextWatcher {
