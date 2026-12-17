@@ -10,10 +10,10 @@ inline fun <reified T> Bundle.getGsonObject(key: String): T? {
     return getString(key)?.let { gson.fromJson<T>(it, T::class.java) }
 }
 
-inline fun <reified T> PersistableBundle.putGsonObject(key: String, value: T) {
+inline fun <reified T : Any> PersistableBundle.putGsonObject(key: String, value: T) {
     putString(key, gson.toJson(value, value::class.java))
 }
 
-inline fun <reified T> Bundle.putGsonObject(key: String, value: T) {
+inline fun <reified T : Any> Bundle.putGsonObject(key: String, value: T) {
     putString(key, gson.toJson(value, value::class.java))
 }
