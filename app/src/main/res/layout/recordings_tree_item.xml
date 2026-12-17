@@ -29,7 +29,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textSize="18sp"
-            android:textColor="@color/text_on_surface_primary"
+            android:textColor="?android:attr/textColorPrimary"
             android:maxLines="2"
             android:ellipsize="middle"
             />
@@ -38,7 +38,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textSize="12sp"
-            android:textColor="@color/text_on_surface_secondary"
+            android:textColor="?android:attr/textColorSecondary"
             />
     </LinearLayout>
     <ImageButton

@@ -3,6 +3,9 @@ package io.github.tmarsteel.hqrecorder
 import android.os.Bundle
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.navigation.findNavController
 import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.setupActionBarWithNavController
@@ -34,6 +37,14 @@ class MainActivity : AppCompatActivity() {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        // the app is drawn edge-to-edge; in landscape, the navigation bar and display cutout are at the sides and
+        // would cover content. The app bar and bottom navigation take care of the top and bottom insets themselves.
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
+            val sideInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.updatePadding(left = sideInsets.left, right = sideInsets.right)
+            insets.inset(sideInsets.left, 0, sideInsets.right, 0)
+        }
 
         val navView: BottomNavigationView = binding.activityMainBottomNav
 

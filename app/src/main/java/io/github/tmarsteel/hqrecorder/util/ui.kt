@@ -49,15 +49,24 @@ fun Context.showTextInputDialog(
         setPadding(padding, 0, padding, 0)
         addView(input)
     }
+    // a hardware enter key triggers the editor action more than once
+    var confirmed = false
     val dialog = AlertDialog.Builder(this)
         .setTitle(title)
         .setView(container)
-        .setPositiveButton(R.string.dialog_ok) { _, _ -> onConfirm(input.text.toString()) }
+        .setPositiveButton(R.string.dialog_ok) { _, _ ->
+            if (!confirmed) {
+                confirmed = true
+                onConfirm(input.text.toString())
+            }
+        }
         .setNegativeButton(R.string.dialog_cancel, null)
         .create()
     input.setOnEditorActionListener { _, actionId, _ ->
         if (actionId == EditorInfo.IME_ACTION_DONE) {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            if (dialog.isShowing) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            }
             true
         } else false
     }
