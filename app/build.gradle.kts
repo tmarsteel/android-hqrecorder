@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "io.github.tmarsteel.hqrecorder"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "io.github.tmarsteel.hqrecorder"
-        minSdk = 33
-        targetSdk = 36
+        minSdk = 37
+        targetSdk = 37
         versionCode = 1
         versionName = "1.0"
 

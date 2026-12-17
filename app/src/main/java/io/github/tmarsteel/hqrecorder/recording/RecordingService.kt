@@ -12,7 +12,6 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.os.*
 import android.util.Log
-import androidx.core.app.ActivityCompat
 import androidx.core.content.getSystemService
 import io.github.tmarsteel.hqrecorder.MainActivity
 import io.github.tmarsteel.hqrecorder.R
@@ -302,10 +301,7 @@ class RecordingService : Service() {
                 )
             }
 
-            if (ActivityCompat.checkSelfPermission(
-                    applicationContext,
-                    Manifest.permission.RECORD_AUDIO
-                ) != PackageManager.PERMISSION_GRANTED) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 return StartOrStopListeningCommand.Response(
                     StartOrStopListeningCommand.Response.Result.NO_PERMISSION
                 )

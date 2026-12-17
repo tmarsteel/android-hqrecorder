@@ -63,6 +63,8 @@ class RecordingsFragment : Fragment(), RecordingsTracksAdapter.TrackActionListen
                 action = Intent.ACTION_SEND
                 putExtra(Intent.EXTRA_STREAM, track.contentUri)
                 type = track.mimeType
+                // implicit grants for ACTION_SEND are deprecated since Android 17 and removed in Android 18
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             },
             requireContext().getString(R.string.recordings_item_share_choosertitle).format(track.filename),
         )
@@ -84,9 +86,9 @@ class RecordingsFragment : Fragment(), RecordingsTracksAdapter.TrackActionListen
                 requireContext().contentResolver.query(
                     queryFromUri,
                     TrackInfo.COLUMN_NAMES,
-                    "owner_package_name = ? AND is_trashed = 0",
-                    arrayOf("io.github.tmarsteel.hqrecorder"),
-                    "date_added DESC",
+                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ? AND ${MediaStore.MediaColumns.IS_TRASHED} = 0",
+                    arrayOf(requireContext().packageName),
+                    "${MediaStore.MediaColumns.DATE_ADDED} DESC",
                     trackListRefreshCancellationSignal,
                 )!!
             }
