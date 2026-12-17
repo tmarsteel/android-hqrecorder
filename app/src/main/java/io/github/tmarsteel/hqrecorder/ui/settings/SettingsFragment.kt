@@ -5,6 +5,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.os.Bundle
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
@@ -25,6 +26,7 @@ import io.github.tmarsteel.hqrecorder.recording.ChannelMask
 import io.github.tmarsteel.hqrecorder.recording.RecordingConfig
 import io.github.tmarsteel.hqrecorder.ui.RecordingConfigViewModel
 import io.github.tmarsteel.hqrecorder.ui.StringSpinnerAdapter
+import io.github.tmarsteel.hqrecorder.util.humanLabel
 import io.github.tmarsteel.hqrecorder.util.items
 import io.github.tmarsteel.hqrecorder.util.setSelectedItemByPredicate
 import java.text.DecimalFormat
@@ -237,6 +239,11 @@ class SettingsFragment : Fragment(), MenuProvider {
                 if (!newDevice.isSource) {
                     return
                 }
+                Log.i(javaClass.name, "Input device ${newDevice.productName} (${newDevice.humanLabel}): " +
+                    "channel index masks ${newDevice.channelIndexMasks.joinToString { "0x" + it.toString(16) }}, " +
+                    "channel masks ${newDevice.channelMasks.joinToString { "0x" + it.toString(16) }}, " +
+                    "channel counts ${newDevice.channelCounts.joinToString()}"
+                )
                 for (channelMask in ChannelMask.getUniqueMasksFor(newDevice)) {
                     audioDeviceAdapter.add(AudioDeviceWithChannelMask(newDevice, channelMask))
                 }

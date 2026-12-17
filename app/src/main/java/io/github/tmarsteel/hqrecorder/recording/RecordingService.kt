@@ -226,8 +226,7 @@ class RecordingService : Service() {
                 )
 
             val desiredChannelMask = ChannelMask.forChannels(config.tracks.flatMap { listOfNotNull(it.leftOrMonoDeviceChannel, it.rightDeviceChannel) })
-            val chosenChannelMask = device.channelMasks
-                .map(::ChannelMask)
+            val chosenChannelMask = ChannelMask.getSupportedMasksFor(device)
                 .filter { desiredChannelMask in it }
                 .minOrNull()
 
@@ -275,7 +274,7 @@ class RecordingService : Service() {
         val audioFormat = AudioFormat.Builder()
             .setSampleRate(config.samplingRate)
             .setEncoding(config.encoding)
-            .setChannelMask(channelMask.mask)
+            .setChannelIndexMask(channelMask.mask)
             .build()
 
         private var audioRecord: AudioRecord? = null
@@ -542,7 +541,7 @@ class RecordingService : Service() {
                 return false
             }
 
-            if (config.channelMask.mask !in device.channelMasks) {
+            if (config.channelMask !in ChannelMask.getSupportedMasksFor(device)) {
                 return false
             }
 

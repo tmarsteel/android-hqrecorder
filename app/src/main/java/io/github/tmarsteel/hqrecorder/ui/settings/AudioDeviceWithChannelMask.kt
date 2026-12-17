@@ -5,7 +5,7 @@ import io.github.tmarsteel.hqrecorder.recording.ChannelMask
 import io.github.tmarsteel.hqrecorder.util.humanLabel
 
 /**
- * A combination of an [AudioDeviceInfo] together with one if its valid channel masks (see [AudioDeviceInfo.getChannelMasks])
+ * A combination of an [AudioDeviceInfo] together with one of its valid channel index masks (see [ChannelMask.getUniqueMasksFor])
  */
 data class AudioDeviceWithChannelMask(
     val device: AudioDeviceInfo,

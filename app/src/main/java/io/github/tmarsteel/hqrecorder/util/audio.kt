@@ -19,7 +19,15 @@ import java.util.stream.StreamSupport
 import kotlin.math.absoluteValue
 import kotlin.math.log10
 
-val AudioFormat.minBufferSizeInBytes: Int get()= AudioRecord.getMinBufferSize(sampleRate, channelMask, encoding)
+/**
+ * [AudioRecord.getMinBufferSize] only accepts positional channel masks, so this computes it for mono
+ * and scales it to the channel count. This also works for formats using a channel index mask.
+ */
+val AudioFormat.minBufferSizeInBytes: Int get() {
+    val monoMinBufferSize = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, encoding)
+    check(monoMinBufferSize > 0) { "AudioRecord.getMinBufferSize failed with $monoMinBufferSize for $this" }
+    return monoMinBufferSize * channelCount
+}
 val AudioFormat.bytesPerSecond: Int get() = frameSizeInBytes * sampleRate
 
 fun <R> FloatBuffer.fold(initial: R, accumulate: (R, Float) -> R): R {
