@@ -5,6 +5,7 @@ import android.content.Context.BIND_AUTO_CREATE
 import android.content.Intent
 import android.os.Bundle
 import android.os.Message
+import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -125,8 +126,11 @@ class RecordFragment : Fragment() {
         tracksAdapter = RecordTrackAdapter(requireContext())
         binding.recordTrackList.adapter = tracksAdapter
 
-        binding.recordTargetChangeBt.setOnClickListener {
-            showRecordTargetDialog()
+        binding.recordTargetProject.setOnClickListener {
+            showProjectDialog()
+        }
+        binding.recordTargetSession.setOnClickListener {
+            showSessionDialog()
         }
 
         return root
@@ -145,47 +149,79 @@ class RecordFragment : Fragment() {
      */
     private fun refreshRecordTarget() {
         val binding = _binding ?: return
-        val library = RecordingLibrary.get(requireContext())
-        binding.recordTargetProject.text = getString(R.string.record_target_project, library.currentProject())
-        binding.recordTargetSession.text = library.currentSession()
-            ?.let { getString(R.string.record_target_session, it) }
-            ?: getString(R.string.record_target_session_new)
+        val target = RecordingLibrary.get(requireContext()).currentTarget()
+        binding.recordTargetProject.text = getString(R.string.record_target_project, target.project)
+        binding.recordTargetSession.text = when {
+            target.session == null -> getString(R.string.record_target_session_new)
+            target.sessionSelectedExplicitly -> getString(R.string.record_target_session_selected, target.session)
+            else -> getString(R.string.record_target_session, target.session)
+        }
     }
 
-    private fun showRecordTargetDialog() {
+    private fun showProjectDialog() {
         val context = requireContext()
         val library = RecordingLibrary.get(context)
         val currentProject = library.currentProject()
-        val otherProjects = library.snapshot().projects
-            .map { it.name }
-            .filterNot { it.equals(currentProject, ignoreCase = true) }
+        val projects = (library.snapshot().projects.map { it.name } + currentProject)
+            .distinctBy { it.lowercase() }
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
-        val options = listOf(
-            getString(R.string.record_target_new_session, currentProject),
-            getString(R.string.record_target_new_project),
-        ) + otherProjects
 
         AlertDialog.Builder(context)
-            .setTitle(R.string.record_target_dialog_title)
-            .setItems(options.toTypedArray()) { _, which ->
-                when (which) {
-                    0 -> context.showTextInputDialog(
-                        R.string.record_target_new_session_title,
-                        RecordingNames.defaultSessionName(LocalDateTime.now()),
-                    ) { name ->
-                        library.createSession(library.currentProject(), name) ?: showInvalidNameMessage()
-                        refreshRecordTarget()
-                    }
-                    1 -> context.showTextInputDialog(R.string.record_target_new_project_title, "") { name ->
-                        library.selectProject(name) ?: showInvalidNameMessage()
-                        refreshRecordTarget()
-                    }
-                    else -> {
-                        library.selectProject(otherProjects[which - 2])
-                        refreshRecordTarget()
-                    }
+            .setTitle(R.string.record_target_project_dialog_title)
+            .setSingleChoiceItems(
+                projects.toTypedArray(),
+                projects.indexOfFirst { it.equals(currentProject, ignoreCase = true) },
+            ) { dialog, which ->
+                library.selectProject(projects[which])
+                refreshRecordTarget()
+                dialog.dismiss()
+            }
+            .setNeutralButton(R.string.record_target_new_project) { _, _ ->
+                context.showTextInputDialog(R.string.record_target_new_project_title, "") { name ->
+                    library.selectProject(name) ?: showInvalidNameMessage()
+                    refreshRecordTarget()
                 }
             }
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .show()
+    }
+
+    private fun showSessionDialog() {
+        val context = requireContext()
+        val library = RecordingLibrary.get(context)
+        val target = library.currentTarget()
+        val sessions = library.snapshot().projects
+            .find { it.name.equals(target.project, ignoreCase = true) }
+            ?.sessions
+            .orEmpty()
+        val options = listOf(getString(R.string.record_target_session_automatic)) + sessions.map { session ->
+            getString(
+                R.string.record_target_session_option,
+                session.name,
+                DateUtils.formatDateTime(context, session.createdAt.toEpochMilli(), DateUtils.FORMAT_SHOW_DATE),
+            )
+        }
+        val checkedIndex = if (target.sessionSelectedExplicitly) {
+            1 + sessions.indexOfFirst { it.name.equals(target.session, ignoreCase = true) }
+        } else 0
+
+        AlertDialog.Builder(context)
+            .setTitle(getString(R.string.record_target_session_dialog_title, target.project))
+            .setSingleChoiceItems(options.toTypedArray(), checkedIndex) { dialog, which ->
+                library.selectSession(if (which == 0) null else sessions[which - 1].name)
+                refreshRecordTarget()
+                dialog.dismiss()
+            }
+            .setNeutralButton(R.string.record_target_new_session) { _, _ ->
+                context.showTextInputDialog(
+                    R.string.record_target_new_session_title,
+                    RecordingNames.defaultSessionName(LocalDateTime.now()),
+                ) { name ->
+                    library.createSession(library.currentProject(), name) ?: showInvalidNameMessage()
+                    refreshRecordTarget()
+                }
+            }
+            .setNegativeButton(R.string.dialog_cancel, null)
             .show()
     }
 

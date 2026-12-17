@@ -12,7 +12,8 @@ import java.time.ZoneId
  * the MediaStore, see [MediaStoreRecordings]), and of the project new takes are recorded into.
  *
  * New takes go into the session of the current project that was created on the same day (by its creation
- * timestamp, not its name); if there is none, a new session is created for the day. See [chooseSessionForTake].
+ * timestamp, not its name); if there is none, a new session is created for the day. The user can override this by
+ * explicitly selecting a session, which lasts until the end of the day. See [chooseSessionForTake].
  */
 class RecordingLibrary private constructor(appContext: Context) {
     private val preferences: SharedPreferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
@@ -41,13 +42,48 @@ class RecordingLibrary private constructor(appContext: Context) {
      * @return the session that a take started at [now] would be recorded into, or `null` if a new one will be created.
      */
     @Synchronized
-    fun currentSession(now: LocalDateTime = LocalDateTime.now()): String? {
+    fun currentSession(now: LocalDateTime = LocalDateTime.now()): String? = currentTarget(now).session
+
+    /**
+     * @return where a take started at [now] would be recorded into
+     */
+    @Synchronized
+    fun currentTarget(now: LocalDateTime = LocalDateTime.now()): TargetPreview {
         val state = persisted
-        val sessions = state.findProject(state.currentProjectOrDefault)
+        val project = state.findProject(state.currentProjectOrDefault)
+        val sessions = project
             ?.sessionsOrEmpty
             .orEmpty()
             .map { SessionInfo(it.name!!, Instant.ofEpochMilli(it.createdAtEpochMillis ?: 0)) }
-        return chooseSessionForTake(sessions, now)?.name
+        val explicitSelection = project?.selectedSession?.let { selectedSession ->
+            ExplicitSessionSelection(selectedSession, Instant.ofEpochMilli(project.selectedSessionAtEpochMillis ?: 0))
+        }
+        val session = chooseSessionForTake(sessions, now, explicitSelection = explicitSelection)
+        return TargetPreview(
+            project = state.currentProjectOrDefault,
+            session = session?.name,
+            sessionSelectedExplicitly = session != null && explicitSelection?.session.equals(session.name, ignoreCase = true),
+        )
+    }
+
+    /**
+     * Makes takes of the current project go into [sessionName] until the end of the day, regardless of when
+     * it was created.
+     * @param sessionName `null` to go back to choosing the session automatically
+     */
+    @Synchronized
+    fun selectSession(sessionName: String?, now: Instant = Instant.now()) {
+        val state = persisted
+        val project = state.findProject(state.currentProjectOrDefault)
+            ?: PersistedProject(state.currentProjectOrDefault, emptyList())
+        val actualSessionName = sessionName?.let { name ->
+            project.sessionsOrEmpty.find { it.name.equals(name, ignoreCase = true) }?.name
+                ?: return
+        }
+        persisted = state.withProject(project.copy(
+            selectedSession = actualSessionName,
+            selectedSessionAtEpochMillis = actualSessionName?.let { now.toEpochMilli() },
+        ))
     }
 
     /**
@@ -68,7 +104,8 @@ class RecordingLibrary private constructor(appContext: Context) {
     }
 
     /**
-     * Creates a new session in [projectName], which thereby becomes the one new takes are recorded into.
+     * Creates a new session in [projectName], which thereby becomes the one new takes are recorded into
+     * (it is the latest session of the day, and an explicit session selection is reset).
      * @return the name of the new session; can differ from [name] by sanitization or to avoid duplicates.
      */
     @Synchronized
@@ -78,7 +115,9 @@ class RecordingLibrary private constructor(appContext: Context) {
         val project = state.findProject(projectName) ?: PersistedProject(RecordingNames.sanitize(projectName), emptyList())
         val actualName = RecordingNames.makeUnique(sanitized, project.sessionsOrEmpty.map { it.name!! })
         persisted = state.withProject(project.copy(
-            sessions = project.sessionsOrEmpty + PersistedSession(actualName, createdAt.toEpochMilli())
+            sessions = project.sessionsOrEmpty + PersistedSession(actualName, createdAt.toEpochMilli()),
+            selectedSession = null,
+            selectedSessionAtEpochMillis = null,
         ))
         return actualName
     }
@@ -133,6 +172,9 @@ class RecordingLibrary private constructor(appContext: Context) {
     private data class PersistedProject(
         val name: String? = null,
         val sessions: List<PersistedSession>? = null,
+        /** see [selectSession] */
+        val selectedSession: String? = null,
+        val selectedSessionAtEpochMillis: Long? = null,
     ) {
         val sessionsOrEmpty: List<PersistedSession> get() = sessions.orEmpty().filter { it.name != null }
     }
@@ -146,14 +188,20 @@ class RecordingLibrary private constructor(appContext: Context) {
         private const val PREFERENCES_NAME = "recording_library"
 
         /**
-         * @return the session a take started at [now] belongs into: the latest one created on the same calendar day,
+         * @return the session a take started at [now] belongs into: the explicitly selected one if that selection
+         * was made on the same calendar day; otherwise the latest session created on the same calendar day;
          * or `null` if there is none and a new session should be created.
          */
         internal fun chooseSessionForTake(
             sessions: List<SessionInfo>,
             now: LocalDateTime,
             zone: ZoneId = ZoneId.systemDefault(),
+            explicitSelection: ExplicitSessionSelection? = null,
         ): SessionInfo? {
+            if (explicitSelection != null && explicitSelection.selectedAt.atZone(zone).toLocalDate() == now.toLocalDate()) {
+                sessions.find { it.name.equals(explicitSelection.session, ignoreCase = true) }?.let { return it }
+            }
+
             return sessions
                 .filter { it.createdAt.atZone(zone).toLocalDate() == now.toLocalDate() }
                 .maxByOrNull { it.createdAt }
@@ -172,6 +220,16 @@ class RecordingLibrary private constructor(appContext: Context) {
 }
 
 data class RecordingTarget(val project: String, val session: String)
+
+data class TargetPreview(
+    val project: String,
+    /** `null` if a new session will be created */
+    val session: String?,
+    /** whether [session] was chosen by the user rather than automatically */
+    val sessionSelectedExplicitly: Boolean,
+)
+
+data class ExplicitSessionSelection(val session: String, val selectedAt: Instant)
 
 data class LibrarySnapshot(
     val currentProject: String,

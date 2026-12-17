@@ -11,44 +11,37 @@
         android:id="@+id/record_target_bar"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
+        android:orientation="vertical"
         android:paddingVertical="@dimen/default_inset"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         >
-        <LinearLayout
-            android:layout_width="0dp"
+        <TextView
+            android:id="@+id/record_target_project"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            >
-            <TextView
-                android:id="@+id/record_target_project"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textSize="16sp"
-                android:textColor="@color/text_on_surface_primary"
-                android:ellipsize="end"
-                android:maxLines="1"
-                />
-            <TextView
-                android:id="@+id/record_target_session"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textSize="12sp"
-                android:textColor="@color/text_on_surface_secondary"
-                android:ellipsize="end"
-                android:maxLines="1"
-                />
-        </LinearLayout>
-        <Button
-            android:id="@+id/record_target_change_bt"
-            style="@style/Widget.MaterialComponents.Button.TextButton"
-            android:layout_width="wrap_content"
+            android:minHeight="40dp"
+            android:gravity="center_vertical"
+            android:background="?attr/selectableItemBackground"
+            android:drawableEnd="@drawable/ic_arrow_drop_down_24"
+            android:textSize="16sp"
+            android:textColor="@color/text_on_surface_primary"
+            android:ellipsize="end"
+            android:maxLines="1"
+            />
+        <TextView
+            android:id="@+id/record_target_session"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/record_target_change"
+            android:minHeight="40dp"
+            android:gravity="center_vertical"
+            android:background="?attr/selectableItemBackground"
+            android:drawableEnd="@drawable/ic_arrow_drop_down_24"
+            android:textSize="14sp"
+            android:textColor="@color/text_on_surface_secondary"
+            android:ellipsize="end"
+            android:maxLines="1"
             />
     </LinearLayout>
 

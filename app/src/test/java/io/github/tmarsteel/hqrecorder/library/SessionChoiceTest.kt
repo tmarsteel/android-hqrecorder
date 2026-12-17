@@ -42,3 +42,32 @@ class SessionChoiceTest {
         assertNull(RecordingLibrary.chooseSessionForTake(emptyList(), LocalDateTime.of(2026, 12, 17, 0, 10), zone))
     }
 }
+
+class ExplicitSessionChoiceTest {
+    private val zone = ZoneOffset.ofHours(1)
+    private fun at(day: Int, hour: Int) = LocalDateTime.of(2026, 12, day, hour, 0)
+    private fun instant(day: Int, hour: Int) = at(day, hour).atZone(zone).toInstant()
+
+    private val sessions = listOf(
+        SessionInfo("today", instant(17, 9)),
+        SessionInfo("last week", instant(10, 9)),
+    )
+
+    @Test
+    fun explicitSelectionWinsOnTheDayItWasMade() {
+        val selection = ExplicitSessionSelection("LAST WEEK", instant(17, 12))
+        assertEquals("last week", RecordingLibrary.chooseSessionForTake(sessions, at(17, 20), zone, selection)?.name)
+    }
+
+    @Test
+    fun explicitSelectionExpiresTheNextDay() {
+        val selection = ExplicitSessionSelection("last week", instant(16, 12))
+        assertEquals("today", RecordingLibrary.chooseSessionForTake(sessions, at(17, 20), zone, selection)?.name)
+    }
+
+    @Test
+    fun explicitSelectionOfAMissingSessionIsIgnored() {
+        val selection = ExplicitSessionSelection("deleted", instant(17, 12))
+        assertEquals("today", RecordingLibrary.chooseSessionForTake(sessions, at(17, 20), zone, selection)?.name)
+    }
+}

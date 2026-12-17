@@ -58,10 +58,13 @@
 
     <string name="record_target_project">Project: %s</string>
     <string name="record_target_session">Session: %s</string>
+    <string name="record_target_session_selected">Session: %s (chosen for today)</string>
     <string name="record_target_session_new">Session: new, starts with the next take</string>
-    <string name="record_target_change">Change</string>
-    <string name="record_target_dialog_title">Record into</string>
-    <string name="record_target_new_session">New session in %s…</string>
+    <string name="record_target_project_dialog_title">Record into project</string>
+    <string name="record_target_session_dialog_title">Record into session of %s</string>
+    <string name="record_target_session_automatic">Automatic: today\'s session, or a new one</string>
+    <string name="record_target_session_option">%1$s (%2$s)</string>
+    <string name="record_target_new_session">New session…</string>
     <string name="record_target_new_project">New project…</string>
     <string name="record_target_new_session_title">New session</string>
     <string name="record_target_new_project_title">New project</string>
