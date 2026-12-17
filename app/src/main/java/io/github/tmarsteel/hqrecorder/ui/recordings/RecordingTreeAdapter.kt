@@ -98,9 +98,9 @@ class RecordingTreeAdapter(
             view.isClickable = false
         }
 
-        if (node is SessionNode) {
+        if (node !is TrackNode) {
             view.setOnLongClickListener {
-                listener.onSessionLongPress(node, it)
+                listener.onLongPress(node, it)
                 true
             }
         } else {
@@ -148,6 +148,7 @@ class RecordingTreeAdapter(
 
     interface Listener {
         fun onShare(node: RecordingNode)
-        fun onSessionLongPress(session: SessionNode, anchor: View)
+        /** not invoked for tracks */
+        fun onLongPress(node: RecordingNode, anchor: View)
     }
 }

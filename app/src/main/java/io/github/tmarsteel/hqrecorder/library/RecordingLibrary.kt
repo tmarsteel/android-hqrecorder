@@ -140,7 +140,48 @@ class RecordingLibrary private constructor(appContext: Context) {
     }
 
     /**
-     * Forgets about a session. Doesn't touch any recordings, see [MediaStoreRecordings.deleteSession].
+     * Forgets about a project and all its sessions. Doesn't touch any recordings, see [MediaStoreRecordings.delete].
+     * If it is the current project, [RecordingNames.UNNAMED_PROJECT] becomes the current one.
+     */
+    @Synchronized
+    fun deleteProject(projectName: String) {
+        val state = persisted
+        persisted = state.copy(
+            projects = state.projectsOrEmpty.filterNot { it.name.equals(projectName, ignoreCase = true) },
+            currentProject = state.currentProject.takeUnless { it.equals(projectName, ignoreCase = true) },
+        )
+    }
+
+    /**
+     * @return the highest take number ever used in the session, even if that take was deleted since; 0 if unknown
+     */
+    @Synchronized
+    fun highestTakeNumber(projectName: String, sessionName: String): Int {
+        return persisted.findProject(projectName)
+            ?.sessionsOrEmpty
+            ?.find { it.name.equals(sessionName, ignoreCase = true) }
+            ?.highestTakeNumber
+            ?: 0
+    }
+
+    /**
+     * Remembers that take number [takeNumber] was used in the session, see [highestTakeNumber].
+     */
+    @Synchronized
+    fun registerTakeNumber(projectName: String, sessionName: String, takeNumber: Int) {
+        val state = persisted
+        val project = state.findProject(projectName) ?: return
+        persisted = state.withProject(project.copy(
+            sessions = project.sessionsOrEmpty.map { session ->
+                if (session.name.equals(sessionName, ignoreCase = true) && (session.highestTakeNumber ?: 0) < takeNumber) {
+                    session.copy(highestTakeNumber = takeNumber)
+                } else session
+            }
+        ))
+    }
+
+    /**
+     * Forgets about a session. Doesn't touch any recordings, see [MediaStoreRecordings.delete].
      */
     @Synchronized
     fun deleteSession(projectName: String, sessionName: String) {
@@ -197,6 +238,8 @@ class RecordingLibrary private constructor(appContext: Context) {
     private data class PersistedSession(
         val name: String? = null,
         val createdAtEpochMillis: Long? = null,
+        /** see [highestTakeNumber] */
+        val highestTakeNumber: Int? = null,
     )
 
     companion object {

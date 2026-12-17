@@ -145,7 +145,7 @@ class MediaStoreHierarchyTest {
         // stored after loading the tree, must be deleted nonetheless
         MediaStoreRecordings.storeTake(context, target, null, listOf(tempWav(3) to "Vocals"), onTrackStored = File::delete)
 
-        assertEquals(0, MediaStoreRecordings.deleteSession(context, library, session))
+        assertEquals(0, MediaStoreRecordings.delete(context, library, session))
 
         val remaining = MediaStoreRecordings.queryOwnedTracks(context).map { it.relativePath + it.displayName }
         assertEquals(listOf("${MediaStoreRecordings.ROOT_RELATIVE_PATH}Test Band/Other/Take 001/Vocals.wav"), remaining)
@@ -153,6 +153,36 @@ class MediaStoreHierarchyTest {
         assertEquals(listOf("Other"), sessions)
         assertEquals("the explicit selection of the deleted session is gone", "Other", library.currentTarget(now).session)
         assertEquals(false, library.currentTarget(now).sessionSelectedExplicitly)
+    }
+
+    @Test
+    fun deletesTakesWithoutReusingTheirNumbers() {
+        val target = RecordingTarget("Test Band", library.createSession(library.selectProject("Test Band")!!, "Session")!!)
+        repeat(3) { MediaStoreRecordings.storeTake(context, target, null, listOf(tempWav(it) to "Vocals"), onTrackStored = File::delete) }
+
+        val session = RecordingTree.load(context).projects.single { it.name == "Test Band" }.sessions.single()
+        assertEquals(0, MediaStoreRecordings.delete(context, library, session.takes.single { it.name == "Take 003" }))
+        assertEquals(0, MediaStoreRecordings.delete(context, library, session.takes.single { it.name == "Take 001" }))
+
+        assertEquals("Take 004", MediaStoreRecordings.storeTake(context, target, null, listOf(tempWav(9) to "Vocals"), onTrackStored = File::delete))
+        val takes = RecordingTree.load(context).projects.single { it.name == "Test Band" }.sessions.single().takes.map { it.name }
+        assertEquals(listOf("Take 004", "Take 002"), takes)
+    }
+
+    @Test
+    fun deletesProjectWithAllItsSessions() {
+        library.selectProject("Keep")
+        MediaStoreRecordings.storeTake(context, library.resolveRecordingTarget(), null, listOf(tempWav(1) to "Vocals"), onTrackStored = File::delete)
+        library.selectProject("Doomed")
+        MediaStoreRecordings.storeTake(context, library.resolveRecordingTarget(), null, listOf(tempWav(2) to "Vocals"), onTrackStored = File::delete)
+        library.createSession("Doomed", "Empty")
+
+        val doomed = RecordingTree.load(context).projects.single { it.name == "Doomed" }
+        assertEquals(0, MediaStoreRecordings.delete(context, library, doomed))
+
+        assertEquals(listOf("Keep"), MediaStoreRecordings.queryOwnedTracks(context).map { it.location!!.project }.distinct())
+        assertEquals(listOf("Keep"), library.snapshot().projects.map { it.name })
+        assertEquals("the current project falls back to the default", RecordingNames.UNNAMED_PROJECT, library.currentProject())
     }
 
     private fun insertLegacyRecording(displayName: String, seed: Int): Uri {

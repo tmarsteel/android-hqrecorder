@@ -19,6 +19,8 @@ import com.google.android.material.snackbar.Snackbar
 import io.github.tmarsteel.hqrecorder.R
 import io.github.tmarsteel.hqrecorder.databinding.FragmentRecordingsBinding
 import io.github.tmarsteel.hqrecorder.library.HierarchyExporter
+import io.github.tmarsteel.hqrecorder.library.ProjectNode
+import io.github.tmarsteel.hqrecorder.library.TakeNode
 import io.github.tmarsteel.hqrecorder.library.MediaStoreRecordings
 import io.github.tmarsteel.hqrecorder.library.RecordingLibrary
 import io.github.tmarsteel.hqrecorder.library.RecordingNode
@@ -143,50 +145,75 @@ class RecordingsFragment : Fragment(), RecordingTreeAdapter.Listener {
         progressDialog?.show()
     }
 
-    override fun onSessionLongPress(session: SessionNode, anchor: View) {
+    override fun onLongPress(node: RecordingNode, anchor: View) {
+        val deleteLabel = when (node) {
+            is ProjectNode -> R.string.recordings_delete_project
+            is SessionNode -> R.string.recordings_delete_session
+            is TakeNode -> R.string.recordings_delete_take
+            is TrackNode -> return
+        }
         PopupMenu(requireContext(), anchor, Gravity.END).apply {
-            menu.add(R.string.recordings_session_delete).setOnMenuItemClickListener {
-                confirmDeleteSession(session)
+            menu.add(deleteLabel).setOnMenuItemClickListener {
+                confirmDelete(node)
                 true
             }
             show()
         }
     }
 
-    private fun confirmDeleteSession(session: SessionNode) {
-        val message = if (session.takes.isEmpty()) {
-            getString(R.string.recordings_session_delete_confirm_empty)
-        } else {
-            resources.getQuantityString(R.plurals.recordings_session_delete_confirm, session.takes.size, session.takes.size)
+    private fun confirmDelete(node: RecordingNode) {
+        val title = when (node) {
+            is ProjectNode -> R.string.recordings_delete_project_title
+            is SessionNode -> R.string.recordings_delete_session_title
+            is TakeNode -> R.string.recordings_delete_take_title
+            is TrackNode -> return
         }
+        val contents = when (node) {
+            is ProjectNode -> {
+                val nTakes = node.sessions.sumOf { it.takes.size }
+                listOf(
+                    resources.getQuantityString(R.plurals.recordings_project_summary, node.sessions.size, node.sessions.size),
+                    resources.getQuantityString(R.plurals.recordings_session_summary, nTakes, nTakes),
+                )
+            }
+            is SessionNode -> listOf(resources.getQuantityString(R.plurals.recordings_session_summary, node.takes.size, node.takes.size))
+            is TakeNode -> listOf(resources.getQuantityString(R.plurals.recordings_take_summary, node.tracks.size, node.tracks.size))
+            is TrackNode -> return
+        }
+        val message = if (node.allTracks.isEmpty() && node.children.isEmpty()) {
+            getString(R.string.recordings_delete_confirm_empty)
+        } else {
+            getString(R.string.recordings_delete_confirm, contents.joinToString(", "))
+        }
+
         AlertDialog.Builder(requireContext())
-            .setTitle(getString(R.string.recordings_session_delete_confirm_title, session.name))
+            .setTitle(getString(title, node.name))
             .setMessage(message)
-            .setPositiveButton(R.string.recordings_session_delete_confirm_button) { _, _ -> deleteSession(session) }
+            .setPositiveButton(R.string.recordings_delete_confirm_button) { _, _ -> delete(node) }
             .setNegativeButton(R.string.dialog_cancel, null)
             .show()
     }
 
-    private fun deleteSession(session: SessionNode) {
+    private fun delete(node: RecordingNode) {
         val context = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
             val nFailed = try {
                 withContext(Dispatchers.IO) {
-                    MediaStoreRecordings.deleteSession(context, RecordingLibrary.get(context), session)
+                    MediaStoreRecordings.delete(context, RecordingLibrary.get(context), node)
                 }
             }
             catch (e: CancellationException) {
                 throw e
             }
             catch (e: Exception) {
-                Log.e(javaClass.name, "Failed to delete session ${session.path}", e)
+                Log.e(javaClass.name, "Failed to delete ${node.path}", e)
                 -1
             }
             _binding?.let { binding ->
                 val message = if (nFailed == 0) {
-                    getString(R.string.recordings_session_deleted, session.name)
+                    getString(R.string.recordings_deleted, node.name)
                 } else {
-                    getString(R.string.recordings_session_delete_failed)
+                    getString(R.string.recordings_delete_failed)
                 }
                 Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
             }

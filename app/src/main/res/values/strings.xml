@@ -55,16 +55,17 @@
     <string name="recordings_export_failed">Export failed.</string>
     <string name="recordings_export_no_space">Not enough free space to export (%s needed).</string>
     <string name="recordings_export_nothing">Nothing recorded here yet.</string>
-    <string name="recordings_session_delete">Delete session…</string>
-    <string name="recordings_session_delete_confirm_title">Delete session %s?</string>
-    <plurals name="recordings_session_delete_confirm">
-        <item quantity="one">Its %d take will be deleted from this device permanently.</item>
-        <item quantity="other">All of its %d takes will be deleted from this device permanently.</item>
-    </plurals>
-    <string name="recordings_session_delete_confirm_empty">The session is empty.</string>
-    <string name="recordings_session_delete_confirm_button">Delete</string>
-    <string name="recordings_session_deleted">Session %s deleted.</string>
-    <string name="recordings_session_delete_failed">Some recordings could not be deleted.</string>
+    <string name="recordings_delete_project">Delete project…</string>
+    <string name="recordings_delete_session">Delete session…</string>
+    <string name="recordings_delete_take">Delete take…</string>
+    <string name="recordings_delete_project_title">Delete project %s?</string>
+    <string name="recordings_delete_session_title">Delete session %s?</string>
+    <string name="recordings_delete_take_title">Delete %s?</string>
+    <string name="recordings_delete_confirm">Everything in it (%s) will be deleted from this device permanently.</string>
+    <string name="recordings_delete_confirm_empty">It is empty.</string>
+    <string name="recordings_delete_confirm_button">Delete</string>
+    <string name="recordings_deleted">%s deleted.</string>
+    <string name="recordings_delete_failed">Some recordings could not be deleted.</string>
 
     <string name="record_target_project">Project: %s</string>
     <string name="record_target_session">Session: %s</string>

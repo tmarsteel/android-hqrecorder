@@ -88,7 +88,17 @@ object MediaStoreRecordings {
         onTrackStored: (File) -> Unit,
     ): String {
         synchronized(writeLock) {
-            val actualTakeName = takeName ?: nextTakeName(queryOwnedTracks(context), target)
+            val library = RecordingLibrary.get(context)
+            val actualTakeName = takeName ?: run {
+                // take numbers are never reused, so that a new take can't overwrite an older, exported one when
+                // exports are extracted into the same folder
+                val nextNumber = maxOf(
+                    RecordingNames.parseTakeNumber(nextTakeName(queryOwnedTracks(context), target))!!,
+                    library.highestTakeNumber(target.project, target.session) + 1,
+                )
+                library.registerTakeNumber(target.project, target.session, nextNumber)
+                RecordingNames.takeName(nextNumber)
+            }
             val relativePath = relativePathOf(target.project, target.session, actualTakeName)
             val fileNames = RecordingNames.trackFileNames(trackFiles.map { (_, trackLabel) -> trackLabel })
             for ((file, fileName) in trackFiles.map { it.first }.zip(fileNames)) {
@@ -219,19 +229,23 @@ object MediaStoreRecordings {
     internal data class PlannedMove(val track: StoredTrack, val relativePath: String, val displayName: String)
 
     /**
-     * Permanently deletes all recordings of [session] from the device and removes it from [library].
+     * Permanently deletes all recordings in [node] (a project, session or take) from the device and removes deleted
+     * projects and sessions from [library].
      *
-     * @return the number of tracks that could not be deleted; if not 0, the session is kept
+     * @return the number of tracks that could not be deleted; if not 0, projects and sessions are kept
      */
-    fun deleteSession(context: Context, library: RecordingLibrary, session: SessionNode): Int {
+    fun delete(context: Context, library: RecordingLibrary, node: RecordingNode): Int {
+        require(node !is TrackNode) { "Deleting single tracks is not supported" }
+
         synchronized(writeLock) {
-            // includes takes that were stored after the session was loaded
+            // includes takes that were stored after the tree was loaded
             val tracksOnDisk = queryOwnedTracks(context).filter { track ->
-                track.location?.let {
-                    it.project.equals(session.project, ignoreCase = true) && it.session.equals(session.name, ignoreCase = true)
-                } ?: false
+                val location = track.location ?: return@filter false
+                listOf(location.project, location.session, location.take)
+                    .zip(node.path)
+                    .all { (actual, expected) -> actual.equals(expected, ignoreCase = true) }
             }
-            val trackUris = (session.allTracks.map { it.stored.uri } + tracksOnDisk.map { it.uri }).distinct()
+            val trackUris = (node.allTracks.map { it.stored.uri } + tracksOnDisk.map { it.uri }).distinct()
 
             var nFailed = 0
             for (uri in trackUris) {
@@ -244,9 +258,13 @@ object MediaStoreRecordings {
                 }
             }
             if (nFailed == 0) {
-                library.deleteSession(session.project, session.name)
+                when (node) {
+                    is ProjectNode -> library.deleteProject(node.name)
+                    is SessionNode -> library.deleteSession(node.project, node.name)
+                    is TakeNode, is TrackNode -> { /* the library doesn't know about takes */ }
+                }
             }
-            Log.i(LOG_TAG, "Deleted session ${session.path} (${trackUris.size - nFailed} of ${trackUris.size} tracks)")
+            Log.i(LOG_TAG, "Deleted ${node.path} (${trackUris.size - nFailed} of ${trackUris.size} tracks)")
             return nFailed
         }
     }
