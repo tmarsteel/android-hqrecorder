@@ -2,6 +2,7 @@ package io.github.tmarsteel.hqrecorder.recording
 
 import android.media.AudioFormat
 import android.os.Parcelable
+import io.github.tmarsteel.hqrecorder.recording.usb.UsbDeviceId
 import kotlinx.parcelize.Parcelize
 
 @Parcelize
@@ -21,7 +22,12 @@ data class RecordingConfig(
      * @see android.media.AudioFormat.getEncoding
      */
     val encoding: Int,
-    val tracks: List<InputTrackConfig>
+    val tracks: List<InputTrackConfig>,
+    /**
+     * If set, the app records directly from this device instead of using the audio system of android. [deviceAddress]
+     * and [deviceId] are irrelevant then.
+     */
+    val usbDevice: UsbDeviceId? = null,
 ) : Parcelable {
     @Parcelize
     data class InputTrackConfig(

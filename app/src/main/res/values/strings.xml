@@ -15,6 +15,8 @@
     <string name="record_clip_indicator">Clip</string>
 
     <string name="settings_audio_device">Audio Device</string>
+    <string name="settings_audio_device_usb_direct">%s (USB, direct)</string>
+    <string name="settings_incomplete">Select a device, sampling rate and bit-depth first.</string>
     <string name="settings_sampling_rate">Sampling Rate</string>
     <string name="settings_bit_depth">Bit-Depth</string>
     <string name="settings_n_channels_before">utilize</string>
@@ -86,6 +88,9 @@
     <string name="notification_record_ready">Ready to record</string>
     <string name="notification_record_recording">Currently recording</string>
     <string name="notification_record_action_stop">Stop</string>
+
+    <string name="usb_no_permission">The app has no permission to use the USB device.</string>
+    <string name="usb_not_usable">Can\'t record from the USB device, check the settings.</string>
 
     <string name="error_no_audio_manager">Couldn\'t access the AudioManager API</string>
 

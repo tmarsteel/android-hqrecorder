@@ -1,15 +1,14 @@
 package io.github.tmarsteel.hqrecorder.recording
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.*
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.AudioDeviceInfo
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioRecord
 import android.os.*
 import android.util.Log
 import androidx.core.content.getSystemService
@@ -17,8 +16,8 @@ import io.github.tmarsteel.hqrecorder.MainActivity
 import io.github.tmarsteel.hqrecorder.R
 import io.github.tmarsteel.hqrecorder.library.RecordingLibrary
 import io.github.tmarsteel.hqrecorder.library.RecordingStorage
-import io.github.tmarsteel.hqrecorder.util.bytesPerSecond
-import io.github.tmarsteel.hqrecorder.util.minBufferSizeInBytes
+import io.github.tmarsteel.hqrecorder.recording.usb.UsbAudioDevices
+import io.github.tmarsteel.hqrecorder.recording.usb.UsbAudioInput
 import java.io.IOException
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
@@ -233,25 +232,12 @@ class RecordingService : Service() {
 
     private inner class Initial : State {
         override fun updateRecordingConfig(config: RecordingConfig): UpdateRecordingConfigCommand.Response {
-            val device = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
-                .find { isConfigValidFor(config, it) }
+            val openInput = prepareInput(config)
                 ?: return UpdateRecordingConfigCommand.Response(
                     UpdateRecordingConfigCommand.Response.Result.INVALID
                 )
 
-            val desiredChannelMask = ChannelMask.forChannels(config.tracks.flatMap { listOfNotNull(it.leftOrMonoDeviceChannel, it.rightDeviceChannel) })
-            val chosenChannelMask = ChannelMask.getSupportedMasksFor(device)
-                .filter { desiredChannelMask in it }
-                .minOrNull()
-
-            if (chosenChannelMask == null) {
-                // the requested channels cannot be requested from the device
-                return UpdateRecordingConfigCommand.Response(
-                    UpdateRecordingConfigCommand.Response.Result.INVALID
-                )
-            }
-
-            this@RecordingService.state = Configured(device, config, chosenChannelMask)
+            this@RecordingService.state = Configured(config, openInput)
             return UpdateRecordingConfigCommand.Response(UpdateRecordingConfigCommand.Response.Result.OK)
         }
 
@@ -280,24 +266,44 @@ class RecordingService : Service() {
         }
     }
 
+    /**
+     * @return opens the device according to [config], may throw [AudioInputException]; null if the device isn't available
+     * or doesn't support [config]
+     */
+    private fun prepareInput(config: RecordingConfig): (() -> AudioInput)? {
+        val desiredChannelMask = ChannelMask.forChannels(config.tracks.flatMap { listOfNotNull(it.leftOrMonoDeviceChannel, it.rightDeviceChannel) })
+
+        if (config.usbDevice != null) {
+            val usbDevices = UsbAudioDevices(applicationContext)
+            val device = usbDevices.find(config.usbDevice)
+                ?: return null
+            return { UsbAudioInput.open(usbDevices, device, config, desiredChannelMask) }
+        }
+
+        val device = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            .find { isConfigValidFor(config, it) }
+            ?: return null
+        val chosenChannelMask = ChannelMask.getSupportedMasksFor(device)
+            .filter { desiredChannelMask in it }
+            .minOrNull()
+            // the requested channels cannot be requested from the device
+            ?: return null
+
+        return {
+            @SuppressLint("MissingPermission") // is checked before
+            val input = AndroidAudioInput.open(device, config, chosenChannelMask)
+            input
+        }
+    }
+
     private inner class Configured(
-        val device: AudioDeviceInfo,
         val config: RecordingConfig,
-        val channelMask: ChannelMask,
+        private val openInput: () -> AudioInput,
     ) : State {
-        val audioFormat = AudioFormat.Builder()
-            .setSampleRate(config.samplingRate)
-            .setEncoding(config.encoding)
-            .setChannelIndexMask(channelMask.mask)
-            .build()
-
-        private var audioRecord: AudioRecord? = null
-
         private val statusSubscribers = Collections.newSetFromMap<Messenger>(ConcurrentHashMap())
 
         override fun updateRecordingConfig(config: RecordingConfig): UpdateRecordingConfigCommand.Response {
             state = Initial()
-            this.dispose()
             return state.updateRecordingConfig(config)
         }
 
@@ -320,29 +326,17 @@ class RecordingService : Service() {
                 )
             }
 
-            if (audioRecord == null) {
-                audioRecord = AudioRecord.Builder()
-                    .setAudioFormat(audioFormat)
-                    .setBufferSizeInBytes((audioFormat.minBufferSizeInBytes * 2).coerceAtLeast(audioFormat.bytesPerSecond))
-                    .build()
-                audioRecord!!.preferredDevice = device
+            val input = try {
+                openInput()
             }
-
-            audioRecord!!.startRecording()
-            if (audioRecord!!.routedDevice?.id != device.id) {
-                audioRecord!!.stop()
-                audioRecord!!.release()
-                audioRecord = null
+            catch (e: AudioInputException) {
+                Log.e(javaClass.name, "Failed to open the audio device", e)
                 return StartOrStopListeningCommand.Response(
                     StartOrStopListeningCommand.Response.Result.DEVICE_NOT_AVAILABLE
                 )
             }
 
-            state = ListeningAndPossiblyRecording(
-                this,
-                audioRecord!!,
-                statusSubscribers,
-            )
+            state = ListeningAndPossiblyRecording(this, input, statusSubscribers)
             return StartOrStopListeningCommand.Response(
                 StartOrStopListeningCommand.Response.Result.LISTENING
             )
@@ -358,45 +352,28 @@ class RecordingService : Service() {
             return FinishTakeCommand.Response.INVALID_STATE
         }
 
-        fun dispose() {
-            if (audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                audioRecord!!.stop()
-            }
-            audioRecord?.release()
-            audioRecord = null
-        }
-
-        private fun stopService() {
-            dispose()
+        override fun onUnbind() {
             stopSelf()
         }
 
-        override fun onUnbind() {
-            stopService()
-        }
-
         override fun forceStop() {
-            stopService()
+            stopSelf()
         }
     }
 
     private inner class ListeningAndPossiblyRecording(
         private val configuredState: Configured,
-        private val audioRecord: AudioRecord,
+        private val input: AudioInput,
         private val statusSubscribers: MutableSet<Messenger>,
     ) : State {
-        init {
-            audioRecord.startRecording()
-        }
-
         val listeningThread: Thread
         val listeningRunnable: TakeRecorderRunnable
         init {
             val (thread, runnable) = TakeRecorderRunnable.setUpNewThread(
                 configuredState.config.tracks,
-                configuredState.channelMask,
-                audioRecord.format,
-                { dst -> audioRecord.read(dst, dst.capacity(), AudioRecord.READ_NON_BLOCKING) },
+                input.channelMask,
+                input.format,
+                input,
                 statusSubscribers,
             )
             listeningThread = thread
@@ -426,6 +403,8 @@ class RecordingService : Service() {
                 check(!listeningRunnable.isRecording)
                 listeningRunnable.executeCommandSync(TakeRecorderRunnable.Command.StopListening())
             }
+            listeningThread.join()
+            input.close()
 
             state = configuredState
             val finalStatusUpdate = RecordingStatusServiceMessage.buildMessage(RecordingStatusServiceMessage(

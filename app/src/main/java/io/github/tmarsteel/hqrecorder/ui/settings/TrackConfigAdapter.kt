@@ -101,9 +101,7 @@ class TrackConfigAdapter(context: Context) : BaseAdapter() {
 
         labelEdit.setText(track.label)
 
-        if (leftSourceSpinner.adapter !is SourceChannelAdapter) {
-            leftSourceSpinner.adapter = SourceChannelAdapter(parent.context)
-        }
+        showAvailableChannels(leftSourceSpinner)
         leftSourceSpinner.setSelectedItemByPredicate<Channel> { it == track.leftOrMonoDeviceChannel }
 
         val rightGroup = view.findViewById<View>(R.id.settings_track_right_source_group)
@@ -112,9 +110,7 @@ class TrackConfigAdapter(context: Context) : BaseAdapter() {
         } else {
             rightGroup.visibility = View.VISIBLE
 
-            if (rightSourceSpinner.adapter !is SourceChannelAdapter) {
-                rightSourceSpinner.adapter = SourceChannelAdapter(parent.context)
-            }
+            showAvailableChannels(rightSourceSpinner)
             rightSourceSpinner.setSelectedItemByPredicate<Channel> { it == track.rightDeviceChannel }
         }
 
@@ -162,8 +158,23 @@ class TrackConfigAdapter(context: Context) : BaseAdapter() {
         return view
     }
 
-    private inner class SourceChannelAdapter(private val context: Context) : BaseAdapter() {
+    private fun showAvailableChannels(spinner: Spinner) {
+        val adapter = spinner.adapter as? SourceChannelAdapter
+            ?: SourceChannelAdapter(spinner.context).also { spinner.adapter = it }
+        adapter.channelMask = channelMask
+    }
+
+    private class SourceChannelAdapter(context: Context) : BaseAdapter() {
         private val layoutInflater = LayoutInflater.from(context)
+
+        var channelMask: ChannelMask = ChannelMask.EMPTY
+            set(value) {
+                if (field != value) {
+                    field = value
+                    // the spinner caches the number of channels
+                    notifyDataSetChanged()
+                }
+            }
 
         override fun getCount(): Int {
             return channelMask.count

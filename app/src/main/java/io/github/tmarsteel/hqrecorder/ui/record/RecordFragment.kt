@@ -31,6 +31,8 @@ import io.github.tmarsteel.hqrecorder.recording.RetainTakeCommand
 import io.github.tmarsteel.hqrecorder.recording.StartNewTakeCommand
 import io.github.tmarsteel.hqrecorder.recording.StartOrStopListeningCommand
 import io.github.tmarsteel.hqrecorder.recording.UpdateRecordingConfigCommand
+import io.github.tmarsteel.hqrecorder.recording.usb.UsbAudioDevices
+import io.github.tmarsteel.hqrecorder.recording.usb.UsbDeviceId
 import io.github.tmarsteel.hqrecorder.ui.RecordingConfigViewModel
 import io.github.tmarsteel.hqrecorder.ui.SignalLevelIndicator
 import io.github.tmarsteel.hqrecorder.util.CoroutineServiceCommunicator
@@ -243,9 +245,36 @@ class RecordFragment : Fragment() {
         return true
     }
 
+    /** name of the USB device for which the user was already asked for permission; is different each time it is connected */
+    private var askedForUsbDevice: String? = null
+
+    /**
+     * @return whether to proceed; also if the device isn't connected
+     */
+    private suspend fun assureUsbPermission(id: UsbDeviceId): Boolean {
+        val usbAudioDevices = UsbAudioDevices(requireContext().applicationContext)
+        val device = usbAudioDevices.find(id)
+        if (device == null || usbAudioDevices.hasPermission(device)) {
+            return true
+        }
+
+        // The dialog pauses this fragment. When it is resumed, this is executed again, regardless of what the user chose
+        if (askedForUsbDevice != device.deviceName) {
+            askedForUsbDevice = device.deviceName
+            if (usbAudioDevices.requestPermission(device)) {
+                return true
+            }
+        }
+        makeSnackbar(binding.root, R.string.usb_no_permission, Snackbar.LENGTH_LONG).show()
+        return false
+    }
+
     private suspend fun setUpRecordingServiceAndStartListening(comm: CoroutineServiceCommunicator) {
         val config = recordingConfigViewModel.config ?: run {
             makeSnackbar(binding.root, R.string.toast_cant_listen_no_config, Snackbar.LENGTH_SHORT).show()
+            return
+        }
+        if (config.usbDevice != null && !assureUsbPermission(config.usbDevice)) {
             return
         }
         val configResponse = UpdateRecordingConfigCommand.Response.fromMessage(
@@ -283,7 +312,8 @@ class RecordFragment : Fragment() {
                 return
             }
             StartOrStopListeningCommand.Response.Result.DEVICE_NOT_AVAILABLE -> {
-                makeSnackbar(binding.root, R.string.toast_cant_listen_device_not_available, Snackbar.LENGTH_LONG).show()
+                val message = if (config.usbDevice != null) R.string.usb_not_usable else R.string.toast_cant_listen_device_not_available
+                makeSnackbar(binding.root, message, Snackbar.LENGTH_LONG).show()
                 return
             }
             StartOrStopListeningCommand.Response.Result.NOT_LISTENING -> {
