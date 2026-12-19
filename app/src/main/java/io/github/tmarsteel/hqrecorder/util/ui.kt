@@ -1,6 +1,7 @@
 package io.github.tmarsteel.hqrecorder.util
 
 import android.content.Context
+import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.AdapterView
@@ -9,6 +10,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
+import com.google.android.material.snackbar.Snackbar
 import io.github.tmarsteel.hqrecorder.R
 
 inline fun <reified T> AdapterView<*>.setSelectedItemByPredicate(predicate: (T) -> Boolean) {
@@ -73,4 +75,16 @@ fun Context.showTextInputDialog(
     dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
     dialog.show()
     input.requestFocus()
+}
+
+/**
+ * Like [Snackbar.make], but the message is shown above the bottom navigation of the main activity instead of being
+ * covered by it.
+ */
+fun makeSnackbar(view: View, @StringRes text: Int, duration: Int): Snackbar {
+    return makeSnackbar(view, view.resources.getText(text), duration)
+}
+
+fun makeSnackbar(view: View, text: CharSequence, duration: Int): Snackbar {
+    return Snackbar.make(view, text, duration).setAnchorView(R.id.activity_main_bottom_nav)
 }

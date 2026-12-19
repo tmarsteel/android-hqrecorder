@@ -35,6 +35,7 @@ import io.github.tmarsteel.hqrecorder.ui.RecordingConfigViewModel
 import io.github.tmarsteel.hqrecorder.ui.SignalLevelIndicator
 import io.github.tmarsteel.hqrecorder.util.CoroutineServiceCommunicator
 import io.github.tmarsteel.hqrecorder.util.CoroutineServiceCommunicator.Companion.coDoWithService
+import io.github.tmarsteel.hqrecorder.util.makeSnackbar
 import io.github.tmarsteel.hqrecorder.util.showTextInputDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,12 +64,12 @@ class RecordFragment : Fragment() {
                REQUEST_CODE_REQUEST_AUDIO_PERMISSIONS,
             )
             if (Manifest.permission.RECORD_AUDIO !in permissions) {
-                Snackbar.make(binding.root, R.string.record_no_audio_permission, Snackbar.LENGTH_LONG).show()
+                makeSnackbar(binding.root, R.string.record_no_audio_permission, Snackbar.LENGTH_LONG).show()
                 return@launch
             }
 
             if (Manifest.permission.POST_NOTIFICATIONS !in permissions) {
-                Snackbar.make(binding.root, R.string.record_no_notification_permission, Snackbar.LENGTH_LONG).show()
+                makeSnackbar(binding.root, R.string.record_no_notification_permission, Snackbar.LENGTH_LONG).show()
             }
 
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -225,7 +226,7 @@ class RecordFragment : Fragment() {
 
     private fun showInvalidNameMessage() {
         _binding?.let { binding ->
-            Snackbar.make(binding.root, R.string.record_target_invalid_name, Snackbar.LENGTH_SHORT).show()
+            makeSnackbar(binding.root, R.string.record_target_invalid_name, Snackbar.LENGTH_SHORT).show()
         }
     }
 
@@ -244,7 +245,7 @@ class RecordFragment : Fragment() {
 
     private suspend fun setUpRecordingServiceAndStartListening(comm: CoroutineServiceCommunicator) {
         val config = recordingConfigViewModel.config ?: run {
-            Snackbar.make(binding.root, R.string.toast_cant_listen_no_config, Snackbar.LENGTH_SHORT).show()
+            makeSnackbar(binding.root, R.string.toast_cant_listen_no_config, Snackbar.LENGTH_SHORT).show()
             return
         }
         val configResponse = UpdateRecordingConfigCommand.Response.fromMessage(
@@ -255,7 +256,7 @@ class RecordFragment : Fragment() {
                 // still recording; great update UI
             }
             UpdateRecordingConfigCommand.Response.Result.INVALID -> {
-                Snackbar.make(binding.root, R.string.toast_cant_confgiure_invalid, Snackbar.LENGTH_LONG).show()
+                makeSnackbar(binding.root, R.string.toast_cant_confgiure_invalid, Snackbar.LENGTH_LONG).show()
                 return
             }
             UpdateRecordingConfigCommand.Response.Result.OK -> {
@@ -274,15 +275,15 @@ class RecordFragment : Fragment() {
                 // all good, recording will be reflected in the UI
             }
             StartOrStopListeningCommand.Response.Result.NO_PERMISSION -> {
-                Snackbar.make(binding.root, R.string.toast_cant_listen_no_mic_permission, Snackbar.LENGTH_LONG).show()
+                makeSnackbar(binding.root, R.string.toast_cant_listen_no_mic_permission, Snackbar.LENGTH_LONG).show()
                 return
             }
             StartOrStopListeningCommand.Response.Result.NOT_CONFIGURED -> {
-                Snackbar.make(binding.root, R.string.toast_cant_listen_no_config, Snackbar.LENGTH_LONG).show()
+                makeSnackbar(binding.root, R.string.toast_cant_listen_no_config, Snackbar.LENGTH_LONG).show()
                 return
             }
             StartOrStopListeningCommand.Response.Result.DEVICE_NOT_AVAILABLE -> {
-                Snackbar.make(binding.root, R.string.toast_cant_listen_device_not_available, Snackbar.LENGTH_LONG).show()
+                makeSnackbar(binding.root, R.string.toast_cant_listen_device_not_available, Snackbar.LENGTH_LONG).show()
                 return
             }
             StartOrStopListeningCommand.Response.Result.NOT_LISTENING -> {
@@ -360,18 +361,18 @@ class RecordFragment : Fragment() {
                     }
                     val retainableTakeId = response.takeResult.retainableTakeId
                     if (save && !response.takeResult.saved) {
-                        Snackbar.make(binding.root, R.string.toast_take_save_failed, Snackbar.LENGTH_LONG).show()
+                        makeSnackbar(binding.root, R.string.toast_take_save_failed, Snackbar.LENGTH_LONG).show()
                     } else if (startNext && !response.takeResult.nextTakeStarted) {
-                        Snackbar.make(binding.root, R.string.toast_cant_start_take_storage, Snackbar.LENGTH_LONG).show()
+                        makeSnackbar(binding.root, R.string.toast_cant_start_take_storage, Snackbar.LENGTH_LONG).show()
                     } else if (retainableTakeId != null) {
-                        Snackbar.make(binding.root, R.string.toast_take_discarded, Snackbar.LENGTH_LONG)
+                        makeSnackbar(binding.root, R.string.toast_take_discarded, Snackbar.LENGTH_LONG)
                             .setAction(R.string.toast_undo_take_discard) { retainTake(retainableTakeId) }
                             .show()
                     }
                 }
 
                 FinishTakeCommand.Response.Result.INVALID_STATE -> {
-                    Snackbar.make(binding.root, R.string.toast_cant_finish_not_recording, Snackbar.LENGTH_SHORT).show()
+                    makeSnackbar(binding.root, R.string.toast_cant_finish_not_recording, Snackbar.LENGTH_SHORT).show()
                 }
             }
         }
@@ -383,7 +384,7 @@ class RecordFragment : Fragment() {
                 comm.exchangeWithService(RetainTakeCommand.buildMessage(id))
             )!!
             if (!response.success) {
-                Snackbar.make(binding.root, R.string.toast_take_save_failed, Snackbar.LENGTH_LONG).show()
+                makeSnackbar(binding.root, R.string.toast_take_save_failed, Snackbar.LENGTH_LONG).show()
             }
         }
     }
@@ -399,15 +400,15 @@ class RecordFragment : Fragment() {
                 }
 
                 StartNewTakeCommand.Response.Result.INVALID_STATE -> {
-                    Snackbar.make(binding.root, R.string.toast_cant_listen_invalid_config, Snackbar.LENGTH_LONG).show()
+                    makeSnackbar(binding.root, R.string.toast_cant_listen_invalid_config, Snackbar.LENGTH_LONG).show()
                 }
 
                 StartNewTakeCommand.Response.Result.STORAGE_ERROR -> {
-                    Snackbar.make(binding.root, R.string.toast_cant_start_take_storage, Snackbar.LENGTH_LONG).show()
+                    makeSnackbar(binding.root, R.string.toast_cant_start_take_storage, Snackbar.LENGTH_LONG).show()
                 }
 
                 StartNewTakeCommand.Response.Result.ALREADY_RECORDING -> {
-                    Snackbar.make(binding.root, R.string.toast_cant_start_take_already_recording, Snackbar.LENGTH_LONG).show()
+                    makeSnackbar(binding.root, R.string.toast_cant_start_take_already_recording, Snackbar.LENGTH_LONG).show()
                 }
             }
         }

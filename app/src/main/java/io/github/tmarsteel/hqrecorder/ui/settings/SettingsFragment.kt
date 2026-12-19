@@ -28,6 +28,7 @@ import io.github.tmarsteel.hqrecorder.ui.RecordingConfigViewModel
 import io.github.tmarsteel.hqrecorder.ui.StringSpinnerAdapter
 import io.github.tmarsteel.hqrecorder.util.humanLabel
 import io.github.tmarsteel.hqrecorder.util.items
+import io.github.tmarsteel.hqrecorder.util.makeSnackbar
 import io.github.tmarsteel.hqrecorder.util.setSelectedItemByPredicate
 import java.text.DecimalFormat
 
@@ -98,7 +99,7 @@ class SettingsFragment : Fragment(), MenuProvider {
 
         audioManager = requireContext().getSystemService<AudioManager>()
             ?: run {
-                Snackbar.make(binding.root, R.string.error_no_audio_manager, Snackbar.LENGTH_LONG).show()
+                makeSnackbar(binding.root, R.string.error_no_audio_manager, Snackbar.LENGTH_LONG).show()
                 return root
             }
 

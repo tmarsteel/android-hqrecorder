@@ -26,6 +26,7 @@ import io.github.tmarsteel.hqrecorder.library.RecordingStorage
 import io.github.tmarsteel.hqrecorder.library.RecordingTree
 import io.github.tmarsteel.hqrecorder.library.SessionNode
 import io.github.tmarsteel.hqrecorder.library.TrackNode
+import io.github.tmarsteel.hqrecorder.util.makeSnackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,7 +94,7 @@ class RecordingsFragment : Fragment(), RecordingTreeAdapter.Listener {
             }
             catch (e: Exception) {
                 Log.e(javaClass.name, "Failed to load recordings", e)
-                Snackbar.make(binding.root, R.string.recordings_load_failed, Snackbar.LENGTH_LONG).show()
+                makeSnackbar(binding.root, R.string.recordings_load_failed, Snackbar.LENGTH_LONG).show()
             }
             finally {
                 _binding?.recordingsLoadingBar?.visibility = View.INVISIBLE
@@ -103,7 +104,7 @@ class RecordingsFragment : Fragment(), RecordingTreeAdapter.Listener {
 
     override fun onShare(node: RecordingNode) {
         if (node.allTracks.isEmpty()) {
-            Snackbar.make(binding.root, R.string.recordings_export_nothing, Snackbar.LENGTH_SHORT).show()
+            makeSnackbar(binding.root, R.string.recordings_export_nothing, Snackbar.LENGTH_SHORT).show()
             return
         }
         if (exportJob?.isActive == true) {
@@ -127,7 +128,7 @@ class RecordingsFragment : Fragment(), RecordingTreeAdapter.Listener {
                 throw e
             }
             catch (e: HierarchyExporter.InsufficientSpaceException) {
-                Snackbar.make(
+                makeSnackbar(
                     binding.root,
                     getString(R.string.recordings_export_no_space, Formatter.formatShortFileSize(context, e.bytesRequired)),
                     Snackbar.LENGTH_LONG,
@@ -135,7 +136,7 @@ class RecordingsFragment : Fragment(), RecordingTreeAdapter.Listener {
             }
             catch (e: Exception) {
                 Log.e(javaClass.name, "Failed to export ${node.path}", e)
-                Snackbar.make(binding.root, R.string.recordings_export_failed, Snackbar.LENGTH_LONG).show()
+                makeSnackbar(binding.root, R.string.recordings_export_failed, Snackbar.LENGTH_LONG).show()
             }
             finally {
                 progressDialog?.dismiss()
@@ -215,7 +216,7 @@ class RecordingsFragment : Fragment(), RecordingTreeAdapter.Listener {
                 } else {
                     getString(R.string.recordings_delete_failed)
                 }
-                Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
+                makeSnackbar(binding.root, message, Snackbar.LENGTH_LONG).show()
             }
             triggerRefresh()
         }
