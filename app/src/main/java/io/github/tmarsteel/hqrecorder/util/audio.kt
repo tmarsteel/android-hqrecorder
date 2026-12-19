@@ -211,3 +211,95 @@ fun extractSampleBytes(
         dst[dstOff + byteIndex] = compoundFrame.get(compoundFrame.position() + indexOfFirst + byteIndex)
     }
 }
+
+/**
+ * Copies the samples of one channel out of a block of interleaved audio. This has to process hundreds of thousands of
+ * samples per second, hence the simple loops: calling e.g. [extractSampleBytes] for every sample is many times slower.
+ *
+ * @param srcOff index of the first byte of the first sample to copy
+ * @param srcStride number of bytes from one sample of the channel to the next in [src], i.e. the frame size
+ * @param dstStride like [srcStride], but for [dst]
+ * @return the highest level of all the copied samples, see [convertSampleToFloat32]
+ */
+fun copyChannel(
+    src: ByteArray,
+    srcOff: Int,
+    srcStride: Int,
+    dst: ByteArray,
+    dstOff: Int,
+    dstStride: Int,
+    nFrames: Int,
+    encoding: Int,
+): Float {
+    var s = srcOff
+    var d = dstOff
+    var min = 0
+    var max = 0
+    when (encoding) {
+        AudioFormat.ENCODING_PCM_8BIT -> repeat(nFrames) {
+            val byte0 = src[s]
+            dst[d] = byte0
+            val value = (byte0.toInt() and 0xFF) - 0x80
+            if (value > max) max = value else if (value < min) min = value
+            s += srcStride
+            d += dstStride
+        }
+        AudioFormat.ENCODING_PCM_16BIT -> repeat(nFrames) {
+            val byte0 = src[s]
+            val byte1 = src[s + 1]
+            dst[d] = byte0
+            dst[d + 1] = byte1
+            val value = (byte1.toInt() shl 8) or (byte0.toInt() and 0xFF)
+            if (value > max) max = value else if (value < min) min = value
+            s += srcStride
+            d += dstStride
+        }
+        AudioFormat.ENCODING_PCM_24BIT_PACKED -> repeat(nFrames) {
+            val byte0 = src[s]
+            val byte1 = src[s + 1]
+            val byte2 = src[s + 2]
+            dst[d] = byte0
+            dst[d + 1] = byte1
+            dst[d + 2] = byte2
+            val value = (byte2.toInt() shl 16) or ((byte1.toInt() and 0xFF) shl 8) or (byte0.toInt() and 0xFF)
+            if (value > max) max = value else if (value < min) min = value
+            s += srcStride
+            d += dstStride
+        }
+        AudioFormat.ENCODING_PCM_32BIT -> repeat(nFrames) {
+            val byte0 = src[s]
+            val byte1 = src[s + 1]
+            val byte2 = src[s + 2]
+            val byte3 = src[s + 3]
+            dst[d] = byte0
+            dst[d + 1] = byte1
+            dst[d + 2] = byte2
+            dst[d + 3] = byte3
+            val value = (byte3.toInt() shl 24) or ((byte2.toInt() and 0xFF) shl 16) or ((byte1.toInt() and 0xFF) shl 8) or (byte0.toInt() and 0xFF)
+            if (value > max) max = value else if (value < min) min = value
+            s += srcStride
+            d += dstStride
+        }
+        AudioFormat.ENCODING_PCM_FLOAT -> {
+            var peak = 0.0f
+            repeat(nFrames) {
+                val byte0 = src[s]
+                val byte1 = src[s + 1]
+                val byte2 = src[s + 2]
+                val byte3 = src[s + 3]
+                dst[d] = byte0
+                dst[d + 1] = byte1
+                dst[d + 2] = byte2
+                dst[d + 3] = byte3
+                val bits = (byte3.toInt() shl 24) or ((byte2.toInt() and 0xFF) shl 16) or ((byte1.toInt() and 0xFF) shl 8) or (byte0.toInt() and 0xFF)
+                val value = Float.fromBits(bits and Int.MAX_VALUE) // without the sign
+                if (value > peak) peak = value
+                s += srcStride
+                d += dstStride
+            }
+            return getSampleLevel(peak, encoding)
+        }
+        else -> throw RuntimeException("unsupported format")
+    }
+    return maxOf(getSampleLevel(min.toFloat(), encoding), getSampleLevel(max.toFloat(), encoding))
+}

@@ -9,7 +9,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.lang.AutoCloseable
-import java.nio.BufferOverflowException
 import java.nio.ByteBuffer
 import java.util.Arrays
 import java.util.Spliterator
@@ -88,37 +87,13 @@ class WavFileWriter(
         raf.write("data\u0000\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII))
     }
 
-    private var writeBuffer = ByteBuffer.allocate(4096)
-    init {
-        check(writeBuffer.hasArray())
-    }
-    private var bufferFlushThreshold = writeBuffer.capacity() / 80
-
-    fun flush() {
-        writeBuffer.flip()
-        raf.write(writeBuffer.array(), writeBuffer.arrayOffset() + writeBuffer.position(), writeBuffer.limit() - writeBuffer.position())
-        writeBuffer.clear()
-    }
-
     /**
-     * Writes the given data to the file, depleting [data]. The data must be in the format
-     * as given in [audioFormat] and respect [stereo].
+     * Writes the given data to the file. The data must be in the format as given in [audioFormat] and respect [stereo].
+     * This isn't buffered, so it should be called with whole blocks of samples.
      */
     fun writeSampleData(data: ByteArray, off: Int, len: Int) {
         assurePreamble()
-        try {
-            writeBuffer.put(data, off, len)
-        }
-        catch (_: BufferOverflowException) {
-            val nRemaining = writeBuffer.remaining()
-            writeSampleData(data, off, nRemaining)
-            writeSampleData(data, off + nRemaining, len - nRemaining)
-            return
-        }
-
-        if (writeBuffer.remaining() <= bufferFlushThreshold) {
-            flush()
-        }
+        raf.write(data, off, len)
     }
 
     private var closed = false
@@ -126,7 +101,6 @@ class WavFileWriter(
         check(!closed)
         assurePreamble()
         closed = true
-        flush()
         raf.writeWavSizes()
         raf.close()
     }

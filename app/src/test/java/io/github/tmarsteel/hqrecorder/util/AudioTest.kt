@@ -1,8 +1,11 @@
 package io.github.tmarsteel.hqrecorder.util
 
 import android.media.AudioFormat
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.nio.ByteBuffer
+import kotlin.random.Random
 
 class AudioTest {
     @Test
@@ -44,6 +47,60 @@ class AudioTest {
         )
         for ((encoding, sample) in clippedSamples) {
             assertEquals("encoding $encoding, ${sample.toList()}", Float.MAX_VALUE, level(encoding, sample), 0.0f)
+        }
+    }
+
+    @Test
+    fun copyChannelDoesTheSameAsHandlingEachSampleIndividually() {
+        val sampleSizes = mapOf(
+            AudioFormat.ENCODING_PCM_8BIT to 1,
+            AudioFormat.ENCODING_PCM_16BIT to 2,
+            AudioFormat.ENCODING_PCM_24BIT_PACKED to 3,
+            AudioFormat.ENCODING_PCM_32BIT to 4,
+            AudioFormat.ENCODING_PCM_FLOAT to 4,
+        )
+        val nSourceChannels = 5
+        val nFrames = 1000
+        val random = Random(42)
+        for ((encoding, sampleSize) in sampleSizes) {
+            // quiet samples, too, so that the maximum isn't always full scale
+            for (amplitude in listOf(1.2f, 0.3f, 0.001f)) {
+                val sourceFrameSize = nSourceChannels * sampleSize
+                val source = ByteArray(nFrames * sourceFrameSize)
+                for (i in 0 until nFrames * nSourceChannels) {
+                    val value = (random.nextFloat() * 2 - 1) * amplitude
+                    val raw = when (encoding) {
+                        AudioFormat.ENCODING_PCM_FLOAT -> value.toRawBits()
+                        AudioFormat.ENCODING_PCM_8BIT -> 0x80 + (value.coerceIn(-1f, 1f) * 0x7F).toInt()
+                        else -> (value.coerceIn(-1f, 1f).toDouble() * Int.MAX_VALUE).toInt() shr (32 - sampleSize * 8)
+                    }
+                    for (byteIndex in 0 until sampleSize) {
+                        source[i * sampleSize + byteIndex] = (raw shr (byteIndex * 8)).toByte()
+                    }
+                }
+
+                // a stereo track made from channels 4 and 2
+                val actual = ByteArray(nFrames * 2 * sampleSize)
+                val expected = ByteArray(actual.size)
+                for ((trackIndex, sourceIndex) in listOf(0 to 3, 1 to 1)) {
+                    val actualLevel = copyChannel(
+                        source, sourceIndex * sampleSize, sourceFrameSize,
+                        actual, trackIndex * sampleSize, 2 * sampleSize,
+                        nFrames, encoding,
+                    )
+
+                    val frames = ByteBuffer.wrap(source)
+                    var expectedLevel = 0.0f
+                    for (frame in 0 until nFrames) {
+                        val targetOffset = (frame * 2 + trackIndex) * sampleSize
+                        frames.position(frame * sourceFrameSize)
+                        extractSampleBytes(frames, sampleSize, sourceIndex, expected, targetOffset)
+                        expectedLevel = maxOf(expectedLevel, convertSampleToFloat32(expected, targetOffset, sampleSize, encoding))
+                    }
+                    assertEquals("level, encoding $encoding, amplitude $amplitude", expectedLevel, actualLevel, 0.0f)
+                }
+                assertArrayEquals("encoding $encoding, amplitude $amplitude", expected, actual)
+            }
         }
     }
 

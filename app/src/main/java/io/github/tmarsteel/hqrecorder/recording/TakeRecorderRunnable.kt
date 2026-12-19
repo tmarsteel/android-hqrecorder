@@ -5,10 +5,8 @@ import android.media.AudioRecord
 import android.os.Messenger
 import android.util.Log
 import io.github.tmarsteel.hqrecorder.library.RecordingStorage
-import io.github.tmarsteel.hqrecorder.util.convertSampleToFloat32
-import io.github.tmarsteel.hqrecorder.util.extractSampleBytes
+import io.github.tmarsteel.hqrecorder.util.copyChannel
 import java.nio.ByteBuffer
-import kotlin.math.max
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.measureTime
@@ -29,12 +27,13 @@ class TakeRecorderRunnable private constructor(
     var isRecording = false
         private set
 
-    private fun initializeTrackListeningStates(): List<TrackInListening> {
+    private fun initializeTrackListeningStates(sampleSizeInBytes: Int): List<TrackInListening> {
         val sourceFormat = audioRecord.format
         return tracks.map { track ->
             TrackInListening(
                 track,
                 sourceFormat,
+                sampleSizeInBytes,
                 channelMask.channels.indexOf(track.leftOrMonoDeviceChannel),
                 track.rightDeviceChannel?.let(channelMask.channels::indexOf),
             )
@@ -44,7 +43,9 @@ class TakeRecorderRunnable private constructor(
     override fun run() {
         val sampleSizeInBytes = SAMPLE_SIZE_IN_BYTES_BY_ENCODING[audioRecord.format.encoding]
             ?: throw RuntimeException("Unsupported recording ${audioRecord.format.encoding}, shouldn't have been queued.")
-        val trackStates = initializeTrackListeningStates()
+        val trackStates = initializeTrackListeningStates(sampleSizeInBytes)
+        // AudioRecord can read all formats only into a direct buffer, but accessing an array is much faster
+        val block = ByteArray(buffer.capacity())
 
         Log.i(javaClass.name, "Starting to listen")
         try {
@@ -62,18 +63,11 @@ class TakeRecorderRunnable private constructor(
                 val frameSizeInBytes = audioRecord.format.frameSizeInBytes
                 val framesInBuffer = buffer.remaining() / frameSizeInBytes
                 val timeInBuffer = (framesInBuffer * 1000 / audioRecord.format.sampleRate).milliseconds
-                trackStates.forEach { it.resetStatusAccumulator() }
                 val timeSpentWriting = measureTime {
-                    bufferProcessingLoop@while (buffer.remaining() > 0) {
-                        check(buffer.remaining() % frameSizeInBytes == 0)
-                        for (trackState in trackStates) {
-                            trackState.useDataFromFrame(buffer, sampleSizeInBytes)
-                        }
-                        if (buffer.position() + frameSizeInBytes < buffer.limit()) {
-                            buffer.position(buffer.position() + frameSizeInBytes)
-                        } else {
-                            break@bufferProcessingLoop
-                        }
+                    check(buffer.remaining() % frameSizeInBytes == 0)
+                    buffer.get(block, 0, buffer.remaining())
+                    for (trackState in trackStates) {
+                        trackState.processBlock(block, framesInBuffer)
                     }
                 }
                 val loadPercentage = if (timeInBuffer.isPositive()) {
@@ -143,13 +137,6 @@ class TakeRecorderRunnable private constructor(
             throw e
         }
         finally {
-            for (trackState in trackStates) {
-                try {
-                    trackState.flushDataToDisk()
-                }
-                catch (suppressed: Throwable) {}
-            }
-
             stopped = true
         }
         result = Result.SUCCESS
@@ -211,52 +198,52 @@ class TakeRecorderRunnable private constructor(
     private data class TrackInListening(
         val track: RecordingConfig.InputTrackConfig,
         val sourceFormat: AudioFormat,
+        val sampleSizeInBytes: Int,
         val leftOrMonoChannelSampleIndexInFrame: Int,
         val rightChannelSampleIndexInFrame: Int?,
     ) {
         private var currentWriter: WavFileWriter? = null
 
+        /** the highest level in the most recent block */
         var leftStatusSample: Float = 0.0f
             private set
+        /** see [leftStatusSample]; always 0 for mono tracks */
         var rightStatusSample: Float = 0.0f
             private set
 
-        /**
-         * see [leftStatusSample] and [rightStatusSample]
-         */
-        fun resetStatusAccumulator() {
-            leftStatusSample = 0.0f
-            rightStatusSample = 0.0f
-        }
-
-        private val copyBuffer = ByteArray(if (rightChannelSampleIndexInFrame != null) 8 else 4)
+        private val frameSizeInBytes = sampleSizeInBytes * (if (rightChannelSampleIndexInFrame != null) 2 else 1)
+        private var trackBlock = ByteArray(0)
 
         /**
-         * Extracts the samples relevant for this track from [compoundFrame]. Accumulates the samples into the internal
-         * status accumulator. If currently recording, also writes the samples to the current file.
+         * Extracts the samples relevant for this track from [sourceBlock] and determines the level. If currently
+         * recording, also writes the samples to the current file.
+         * @param sourceBlock interleaved samples of all channels, in [sourceFormat]
          */
-        fun useDataFromFrame(compoundFrame: ByteBuffer, sampleSizeInBytes: Int) {
-            extractSampleBytes(compoundFrame, sampleSizeInBytes, leftOrMonoChannelSampleIndexInFrame, copyBuffer, 0)
-            val leftSample = convertSampleToFloat32(copyBuffer, 0, sampleSizeInBytes, sourceFormat.encoding)
-            leftStatusSample = accumulateSampleForStatus(leftStatusSample, leftSample)
-            var allSamplesSizeInBytes = sampleSizeInBytes
-
-            if (rightChannelSampleIndexInFrame != null) {
-                extractSampleBytes(compoundFrame, sampleSizeInBytes, rightChannelSampleIndexInFrame, copyBuffer, sampleSizeInBytes)
-                val rightSample = convertSampleToFloat32(copyBuffer, sampleSizeInBytes, sampleSizeInBytes, sourceFormat.encoding)
-                rightStatusSample = accumulateSampleForStatus(rightStatusSample, rightSample)
-                allSamplesSizeInBytes += sampleSizeInBytes
+        fun processBlock(sourceBlock: ByteArray, nFrames: Int) {
+            val blockSizeInBytes = nFrames * frameSizeInBytes
+            if (trackBlock.size < blockSizeInBytes) {
+                trackBlock = ByteArray(blockSizeInBytes)
             }
 
-            currentWriter?.writeSampleData(copyBuffer, 0, allSamplesSizeInBytes)
+            leftStatusSample = copyChannelToTrackBlock(sourceBlock, leftOrMonoChannelSampleIndexInFrame, 0, nFrames)
+            if (rightChannelSampleIndexInFrame != null) {
+                rightStatusSample = copyChannelToTrackBlock(sourceBlock, rightChannelSampleIndexInFrame, 1, nFrames)
+            }
+
+            currentWriter?.writeSampleData(trackBlock, 0, blockSizeInBytes)
         }
 
-        private fun accumulateSampleForStatus(accumulator: Float, nextSample: Float): Float {
-            return max(accumulator, nextSample)
-        }
-
-        fun flushDataToDisk() {
-            currentWriter?.flush()
+        private fun copyChannelToTrackBlock(sourceBlock: ByteArray, sourceIndexInFrame: Int, trackIndexInFrame: Int, nFrames: Int): Float {
+            return copyChannel(
+                src = sourceBlock,
+                srcOff = sourceIndexInFrame * sampleSizeInBytes,
+                srcStride = sourceFormat.frameSizeInBytes,
+                dst = trackBlock,
+                dstOff = trackIndexInFrame * sampleSizeInBytes,
+                dstStride = frameSizeInBytes,
+                nFrames = nFrames,
+                encoding = sourceFormat.encoding,
+            )
         }
 
         fun finishTake() {
