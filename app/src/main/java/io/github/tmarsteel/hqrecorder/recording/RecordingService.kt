@@ -395,7 +395,8 @@ class RecordingService : Service() {
             val (thread, runnable) = TakeRecorderRunnable.setUpNewThread(
                 configuredState.config.tracks,
                 configuredState.channelMask,
-                audioRecord,
+                audioRecord.format,
+                { dst -> audioRecord.read(dst, dst.capacity(), AudioRecord.READ_NON_BLOCKING) },
                 statusSubscribers,
             )
             listeningThread = thread
@@ -423,7 +424,7 @@ class RecordingService : Service() {
         private fun internalStopListening(subscriber: Messenger?) {
             if (listeningThread.isAlive) {
                 check(!listeningRunnable.isRecording)
-                listeningRunnable.executeCommandSync(TakeRecorderRunnable.Command.StopListening)
+                listeningRunnable.executeCommandSync(TakeRecorderRunnable.Command.StopListening())
             }
 
             state = configuredState

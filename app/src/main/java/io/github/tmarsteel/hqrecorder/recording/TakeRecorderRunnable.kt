@@ -1,12 +1,11 @@
 package io.github.tmarsteel.hqrecorder.recording
 
 import android.media.AudioFormat
-import android.media.AudioRecord
 import android.os.Messenger
 import android.util.Log
 import io.github.tmarsteel.hqrecorder.library.RecordingStorage
 import io.github.tmarsteel.hqrecorder.util.copyChannel
-import java.nio.ByteBuffer
+import kotlin.math.max
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.measureTime
@@ -14,10 +13,12 @@ import kotlin.time.measureTime
 class TakeRecorderRunnable private constructor(
     val tracks: List<RecordingConfig.InputTrackConfig>,
     val channelMask: ChannelMask,
-    val audioRecord: AudioRecord,
+    private val sourceFormat: AudioFormat,
+    source: AudioSource,
     val subscribers: Set<Messenger>,
-    val buffer: ByteBuffer,
 ) : Runnable {
+    private val capturer = AudioCapturer(source, sourceFormat)
+
     @Volatile
     private lateinit var rcChannel: NonBlockingThreadRemoteControl
 
@@ -28,7 +29,6 @@ class TakeRecorderRunnable private constructor(
         private set
 
     private fun initializeTrackListeningStates(sampleSizeInBytes: Int): List<TrackInListening> {
-        val sourceFormat = audioRecord.format
         return tracks.map { track ->
             TrackInListening(
                 track,
@@ -41,42 +41,45 @@ class TakeRecorderRunnable private constructor(
     }
 
     override fun run() {
-        val sampleSizeInBytes = SAMPLE_SIZE_IN_BYTES_BY_ENCODING[audioRecord.format.encoding]
-            ?: throw RuntimeException("Unsupported recording ${audioRecord.format.encoding}, shouldn't have been queued.")
+        val sampleSizeInBytes = SAMPLE_SIZE_IN_BYTES_BY_ENCODING[sourceFormat.encoding]
+            ?: throw RuntimeException("Unsupported recording ${sourceFormat.encoding}, shouldn't have been queued.")
         val trackStates = initializeTrackListeningStates(sampleSizeInBytes)
-        // AudioRecord can read all formats only into a direct buffer, but accessing an array is much faster
-        val block = ByteArray(buffer.capacity())
+        val captured = capturer.buffer
+        val maxFramesPerBlock = sourceFormat.sampleRate / BLOCKS_PER_SECOND
+        val block = ByteArray(maxFramesPerBlock * sourceFormat.frameSizeInBytes)
 
         Log.i(javaClass.name, "Starting to listen")
+        capturer.start()
         try {
-            var currentTakeStartedAtNanos: Long = 0
+            var currentTakeStartedAtFrame: Long = 0
             var currentTake: RecordingStorage.PendingTake? = null
+            var lastStatusUpdateAtNanos = System.nanoTime()
             listenLoop@while (true) {
-                buffer.clear()
-                val readResult = audioRecord.read(buffer, buffer.capacity(), AudioRecord.READ_NON_BLOCKING)
-                if (readResult < 0) {
-                    Log.e(javaClass.name, "Failed to read from ${AudioRecord::class.simpleName}: $readResult")
+                // when behind, the command has to wait until all audio from before it was given has been processed
+                val pendingCommand = rcChannel.peekNextCommand() as Command?
+                val framesUntilCommand = pendingCommand?.let { it.givenAtFrame - captured.framesRead } ?: Long.MAX_VALUE
+                val captureError = capturer.error
+                // can be negative if audio was processed while the command was being given
+                val framesInBlock = captured.read(block, framesUntilCommand.coerceIn(0, maxFramesPerBlock.toLong()).toInt())
+                if (framesInBlock == 0 && captureError != null && pendingCommand == null) {
+                    Log.e(javaClass.name, "Failed to read from the audio source: $captureError")
                     result = Result.ERROR
                     return
                 }
-                buffer.limit(readResult)
-                val frameSizeInBytes = audioRecord.format.frameSizeInBytes
-                val framesInBuffer = buffer.remaining() / frameSizeInBytes
-                val timeInBuffer = (framesInBuffer * 1000 / audioRecord.format.sampleRate).milliseconds
+                val timeInBuffer = (framesInBlock * 1000 / sourceFormat.sampleRate).milliseconds
                 val timeSpentWriting = measureTime {
-                    check(buffer.remaining() % frameSizeInBytes == 0)
-                    buffer.get(block, 0, buffer.remaining())
                     for (trackState in trackStates) {
-                        trackState.processBlock(block, framesInBuffer)
+                        trackState.processBlock(block, framesInBlock)
                     }
                 }
                 val loadPercentage = if (timeInBuffer.isPositive()) {
                     ((timeSpentWriting / timeInBuffer) * 100.0).toUInt()
                 } else 0u
-                Log.d(javaClass.name, "Processing $timeInBuffer of audio in $timeSpentWriting (ioLoad = $loadPercentage)")
+                Log.d(javaClass.name, "Processing $timeInBuffer of audio in $timeSpentWriting (ioLoad = $loadPercentage), ${captured.framesAvailable} frames behind")
 
                 var commandNeedsListeningToStop = false
-                rcChannel.processNextCommand { nextCommand ->
+                if (pendingCommand != null && captured.framesRead >= pendingCommand.givenAtFrame) rcChannel.processNextCommand { nextCommand ->
+                    Log.i(javaClass.name, "Processing ${nextCommand.javaClass.simpleName} at frame ${captured.framesRead}")
                     val finishedTake = currentTake
                     if (finishedTake != null) {
                         trackStates.forEach { it.finishTake() }
@@ -91,14 +94,14 @@ class TakeRecorderRunnable private constructor(
                                     trackState.startNewTake(writer)
                                 }
                                 currentTake = nextCommand.nextTake.take
-                                currentTakeStartedAtNanos = System.nanoTime()
+                                currentTakeStartedAtFrame = captured.framesRead
                                 isRecording = true
                             }
                         }
-                        Command.StopListening -> {
-                            if (!isRecording) {
-                                commandNeedsListeningToStop = true
-                            }
+                        is Command.StopListening -> {
+                            // the source may be released as soon as the command is completed
+                            capturer.stop()
+                            commandNeedsListeningToStop = true
                         }
                     }
 
@@ -109,27 +112,35 @@ class TakeRecorderRunnable private constructor(
                     break@listenLoop
                 }
 
-                val statusMessage = RecordingStatusServiceMessage(
-                    true,
-                    isRecording,
-                    loadPercentage,
-                    trackStates.associate { trackState ->
-                        trackState.track.id to Pair(
-                            trackState.leftStatusSample,
-                            trackState.rightStatusSample.takeIf { trackState.track.rightDeviceChannel != null }
-                        )
-                    },
-                    if (isRecording) {
-                        (System.nanoTime() - currentTakeStartedAtNanos).nanoseconds
-                    } else {
-                        0.milliseconds
+                val now = System.nanoTime()
+                if ((now - lastStatusUpdateAtNanos).nanoseconds >= AUDIO_POLL_DELAY) {
+                    lastStatusUpdateAtNanos = now
+                    val statusMessage = RecordingStatusServiceMessage(
+                        true,
+                        isRecording,
+                        loadPercentage,
+                        trackStates.associate { trackState ->
+                            trackState.track.id to Pair(
+                                trackState.leftStatusSample,
+                                trackState.rightStatusSample.takeIf { trackState.track.rightDeviceChannel != null }
+                            )
+                        },
+                        if (isRecording) {
+                            ((captured.framesRead - currentTakeStartedAtFrame) * 1000 / sourceFormat.sampleRate).milliseconds
+                        } else {
+                            0.milliseconds
+                        }
+                    )
+                    trackStates.forEach { it.resetStatusAccumulator() }
+                    subscribers.forEach {
+                        it.send(RecordingStatusServiceMessage.buildMessage(statusMessage))
                     }
-                )
-                subscribers.forEach {
-                    it.send(RecordingStatusServiceMessage.buildMessage(statusMessage))
                 }
 
-                Thread.sleep(AUDIO_POLL_DELAY.inWholeMilliseconds)
+                val isBehind = captured.framesAvailable >= maxFramesPerBlock
+                if (!isBehind && rcChannel.peekNextCommand() == null) {
+                    Thread.sleep(AUDIO_POLL_DELAY.inWholeMilliseconds)
+                }
             }
         }
         catch (e: Throwable) {
@@ -137,6 +148,7 @@ class TakeRecorderRunnable private constructor(
             throw e
         }
         finally {
+            capturer.stop()
             stopped = true
         }
         result = Result.SUCCESS
@@ -144,6 +156,7 @@ class TakeRecorderRunnable private constructor(
 
     fun <R> executeCommandSync(command: NonBlockingThreadRemoteControl.RcCommand<R>): R {
         check(command is Command)
+        command.givenAtFrame = capturer.buffer.framesWritten
         return rcChannel.executeCommand(command, AUDIO_POLL_DELAY * 1.1)
     }
 
@@ -154,7 +167,7 @@ class TakeRecorderRunnable private constructor(
         val writers = ArrayList<WavFileWriter>(tracks.size)
         try {
             tracks.zip(take.trackFiles).forEach { (track, file) ->
-                writers.add(WavFileWriter(file, track.rightDeviceChannel != null, audioRecord.format))
+                writers.add(WavFileWriter(file, track.rightDeviceChannel != null, sourceFormat))
             }
         }
         catch (e: Throwable) {
@@ -182,12 +195,18 @@ class TakeRecorderRunnable private constructor(
 
     sealed class Command {
         /**
+         * All audio captured before this belongs to the time before the command, regardless of when it is processed.
+         * In terms of [FrameRingBuffer.framesWritten].
+         */
+        internal var givenAtFrame = 0L
+
+        /**
          * Finishes the current take, if there is one.
          * @param nextTake if given, starts right where the current take ends, without losing any audio;
          * see [prepareTake]
          */
         class FinishTake(val nextTake: PreparedTake?) : Command(), NonBlockingThreadRemoteControl.RcCommand<Response>
-        object StopListening : Command(), NonBlockingThreadRemoteControl.RcCommand<Response>
+        class StopListening : Command(), NonBlockingThreadRemoteControl.RcCommand<Response>
 
         /**
          * @param finishedTake the take that was being recorded when the command was received; its files are closed
@@ -204,12 +223,17 @@ class TakeRecorderRunnable private constructor(
     ) {
         private var currentWriter: WavFileWriter? = null
 
-        /** the highest level in the most recent block */
+        /** the highest level since the last call to [resetStatusAccumulator] */
         var leftStatusSample: Float = 0.0f
             private set
         /** see [leftStatusSample]; always 0 for mono tracks */
         var rightStatusSample: Float = 0.0f
             private set
+
+        fun resetStatusAccumulator() {
+            leftStatusSample = 0.0f
+            rightStatusSample = 0.0f
+        }
 
         private val frameSizeInBytes = sampleSizeInBytes * (if (rightChannelSampleIndexInFrame != null) 2 else 1)
         private var trackBlock = ByteArray(0)
@@ -225,9 +249,9 @@ class TakeRecorderRunnable private constructor(
                 trackBlock = ByteArray(blockSizeInBytes)
             }
 
-            leftStatusSample = copyChannelToTrackBlock(sourceBlock, leftOrMonoChannelSampleIndexInFrame, 0, nFrames)
+            leftStatusSample = max(leftStatusSample, copyChannelToTrackBlock(sourceBlock, leftOrMonoChannelSampleIndexInFrame, 0, nFrames))
             if (rightChannelSampleIndexInFrame != null) {
-                rightStatusSample = copyChannelToTrackBlock(sourceBlock, rightChannelSampleIndexInFrame, 1, nFrames)
+                rightStatusSample = max(rightStatusSample, copyChannelToTrackBlock(sourceBlock, rightChannelSampleIndexInFrame, 1, nFrames))
             }
 
             currentWriter?.writeSampleData(trackBlock, 0, blockSizeInBytes)
@@ -267,24 +291,29 @@ class TakeRecorderRunnable private constructor(
         )
 
         /**
-         * Delay between two polls to [AudioRecord.read]
+         * Delay between two polls to [AudioCapturer.buffer]
          */
         val AUDIO_POLL_DELAY = 40.milliseconds
+
+        /**
+         * Limits the size of a block when processing has fallen behind
+         */
+        private const val BLOCKS_PER_SECOND = 10
 
         fun setUpNewThread(
             tracks: List<RecordingConfig.InputTrackConfig>,
             channelMask: ChannelMask,
-            audioRecord: AudioRecord,
+            sourceFormat: AudioFormat,
+            source: AudioSource,
             subscribers: Set<Messenger>,
-            buffer: ByteBuffer = ByteBuffer.allocateDirect(audioRecord.format.frameSizeInBytes * audioRecord.format.sampleRate),
             threadName: String = "TakeRecorder"
         ): Pair<Thread, TakeRecorderRunnable> {
             val runnable = TakeRecorderRunnable(
                 tracks,
                 channelMask,
-                audioRecord,
+                sourceFormat,
+                source,
                 subscribers,
-                buffer,
             )
             val thread = Thread(runnable, threadName)
             runnable.rcChannel = NonBlockingThreadRemoteControl(thread)

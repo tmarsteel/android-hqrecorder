@@ -59,6 +59,12 @@ class NonBlockingThreadRemoteControl(
 
     /**
      * to be used by the thread that is being controlled remotely
+     * @return the command that [processNextCommand] would process
+     */
+    fun peekNextCommand(): RcCommand<*>? = queuedCommand.getAcquire()
+
+    /**
+     * to be used by the thread that is being controlled remotely
      */
     fun processNextCommand(processor: (RcCommand<*>) -> Any) {
         check(Thread.currentThread() === controlledThread)
