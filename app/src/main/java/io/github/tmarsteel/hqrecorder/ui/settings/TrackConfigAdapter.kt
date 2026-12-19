@@ -1,6 +1,7 @@
 package io.github.tmarsteel.hqrecorder.ui.settings
 
 import android.content.Context
+import android.database.DataSetObserver
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Log
@@ -11,7 +12,7 @@ import android.widget.AdapterView
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
-import android.widget.ListView
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.core.view.allViews
@@ -32,6 +33,36 @@ class TrackConfigAdapter(context: Context) : BaseAdapter() {
     private val _trackConfigs = ArrayList<RecordingConfig.InputTrackConfig>()
     val trackConfigs: List<RecordingConfig.InputTrackConfig>
         get() = _trackConfigs
+
+    /**
+     * Keeps one child per track in [container]. Unlike a [android.widget.ListView], that works within a scrolling parent.
+     */
+    fun showIn(container: LinearLayout) {
+        // the views of all tracks have the same IDs, so restoring their state would give all tracks the same label
+        container.isSaveFromParentEnabled = false
+
+        fun updateViews() {
+            if (container.childCount > count) {
+                // otherwise the focus moves to the first track, which scrolls there
+                container.clearFocus()
+                container.removeViews(count, container.childCount - count)
+            }
+            for (position in 0 until count) {
+                val existingView = container.getChildAt(position)
+                val view = getView(position, existingView, container)
+                if (existingView == null) {
+                    container.addView(view)
+                }
+            }
+        }
+
+        registerDataSetObserver(object : DataSetObserver() {
+            override fun onChanged() {
+                updateViews()
+            }
+        })
+        updateViews()
+    }
 
     private fun createView(parent: ViewGroup): View {
         return layoutInflater.inflate(R.layout.view_settings_track_config, parent, false)
@@ -54,17 +85,13 @@ class TrackConfigAdapter(context: Context) : BaseAdapter() {
         notifyDataSetChanged()
     }
 
-    fun clear() {
-        _trackConfigs.clear()
-        notifyDataSetChanged()
-    }
-
     fun add(config: RecordingConfig.InputTrackConfig) {
         _trackConfigs.add(config)
         notifyDataSetChanged()
     }
 
-    fun addAll(configs: Collection<RecordingConfig.InputTrackConfig>) {
+    fun replaceAll(configs: Collection<RecordingConfig.InputTrackConfig>) {
+        _trackConfigs.clear()
         _trackConfigs.addAll(configs)
         notifyDataSetChanged()
     }
@@ -99,7 +126,10 @@ class TrackConfigAdapter(context: Context) : BaseAdapter() {
         leftSourceSpinner.onItemSelectedListener = null
         rightSourceSpinner.onItemSelectedListener = null
 
-        labelEdit.setText(track.label)
+        // setting the text resets the cursor and scrolls to it
+        if (labelEdit.text.toString() != track.label) {
+            labelEdit.setText(track.label)
+        }
 
         showAvailableChannels(leftSourceSpinner)
         leftSourceSpinner.setSelectedItemByPredicate<Channel> { it == track.leftOrMonoDeviceChannel }

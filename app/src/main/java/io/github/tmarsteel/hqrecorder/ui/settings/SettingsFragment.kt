@@ -164,7 +164,7 @@ class SettingsFragment : Fragment(), MenuProvider {
         binding.settingsAddMonoTrack.setOnClickListener(this::addMonoTrack)
         binding.settingsAddStereoTrack.setOnClickListener(this::addStereoTrack)
         trackConfigAdapter = TrackConfigAdapter(requireContext())
-        binding.settingsTracksList.adapter = trackConfigAdapter
+        trackConfigAdapter.showIn(binding.settingsTracksList)
 
         updateViewWithCurrentViewModel()
 
@@ -199,8 +199,7 @@ class SettingsFragment : Fragment(), MenuProvider {
             binding.settingsSampleEncodingSpinner.setSelectedItemByPredicate<SampleEncoding> { it.encodingValue == currentConfig.encoding }
             selectedInput?.capabilities?.let { trackConfigAdapter.channelMask = it.channelMask }
 
-            trackConfigAdapter.clear()
-            trackConfigAdapter.addAll(currentConfig.tracks)
+            trackConfigAdapter.replaceAll(currentConfig.tracks)
         }
     }
 
