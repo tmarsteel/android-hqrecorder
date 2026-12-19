@@ -279,9 +279,6 @@ class TakeRecorderRunnable private constructor(
             AudioFormat.ENCODING_PCM_FLOAT to 4,
         )
 
-        const val MAX_SAMPLE_24BIT_INT = 0x00FFFFFF.toFloat()
-        const val MAX_SAMPLE_32BIT_INT = 0xFFFFFFFF.toDouble()
-
         /**
          * Delay between two polls to [AudioRecord.read]
          */

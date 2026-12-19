@@ -127,51 +127,65 @@ fun Float.getRelationToInDecibels(other: Float): Float {
 }
 
 /**
- * reads one sample of the size [sampleSizeInBytes] from [src] starting at [off] and converts it to a sample of the format
- * [AudioFormat.ENCODING_PCM_FLOAT].
+ * The sample value of [encoding] that is considered full scale, i.e. 0dB.
+ */
+private fun getFullScaleSample(encoding: Int): Float = when (encoding) {
+    AudioFormat.ENCODING_PCM_8BIT -> 0x7F.toFloat()
+    AudioFormat.ENCODING_PCM_16BIT -> 0x7FFF.toFloat()
+    AudioFormat.ENCODING_PCM_24BIT_PACKED -> 0x7FFFFF.toFloat()
+    // converters have 24 bits at most, so this is the highest value they deliver
+    AudioFormat.ENCODING_PCM_32BIT -> 0x7FFFFF00.toFloat()
+    AudioFormat.ENCODING_PCM_FLOAT -> 1.0f
+    else -> throw RuntimeException("unsupported format")
+}
+
+/**
+ * @param sampleValue a sample in the value range of [encoding]
+ * @return the level of the sample, where [Float.MAX_VALUE] is full scale (or beyond)
+ */
+private fun getSampleLevel(sampleValue: Float, encoding: Int): Float {
+    return (sampleValue.absoluteValue / getFullScaleSample(encoding)).coerceAtMost(1.0f) * Float.MAX_VALUE
+}
+
+/**
+ * reads one sample of the size [sampleSizeInBytes] from [src] starting at [off] and determines its level, that is the
+ * absolute value where [Float.MAX_VALUE] is full scale.
  * @param encoding see [AudioFormat.getEncoding]
  */
 fun convertSampleToFloat32(src: ByteArray, off: Int, sampleSizeInBytes: Int, encoding: Int): Float {
-    return when (encoding) {
+    // the input data is LE. The most significant byte carries the sign, so it must not be masked
+    val value = when (encoding) {
         AudioFormat.ENCODING_PCM_8BIT -> {
             assert(sampleSizeInBytes == 1)
-            (src[off].toFloat().absoluteValue / Byte.MAX_VALUE.toFloat()) * Float.MAX_VALUE
+            // is unsigned, in contrast to all others
+            ((src[off].toInt() and 0xFF) - 0x80).toFloat()
         }
         AudioFormat.ENCODING_PCM_16BIT -> {
             assert(sampleSizeInBytes == 2)
-            // the input data is LE, but java runs on BE
-            val byte0 = src[off + 0].toInt() and 0xFF
-            val byte1 = src[off + 1].toInt() and 0xFF
-            val value = ((byte1 shl 8) or byte0).toShort()
-            (value.toFloat().absoluteValue / (Short.MAX_VALUE.toFloat())) * Float.MAX_VALUE
+            ((src[off + 1].toInt() shl 8) or (src[off].toInt() and 0xFF)).toFloat()
         }
         AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
-            assert(sampleSizeInBytes == 2)
-            // the input data is LE, but java runs on BE
-            val byte0 = src[off + 0].toInt() and 0xFF
-            val byte1 = src[off + 1].toInt() and 0xFF
-            val byte2 = src[off + 2].toInt() and 0xFF
-            val value = (byte2 shl 16) or (byte1 shl 8) or byte0
-            (value.toFloat().absoluteValue / TakeRecorderRunnable.Companion.MAX_SAMPLE_24BIT_INT) * Float.MAX_VALUE
+            assert(sampleSizeInBytes == 3)
+            ((src[off + 2].toInt() shl 16) or ((src[off + 1].toInt() and 0xFF) shl 8) or (src[off].toInt() and 0xFF)).toFloat()
         }
         AudioFormat.ENCODING_PCM_32BIT -> {
-            // the input data is LE, but java runs on BE
-            val byte0 = src[off + 0].toInt() and 0xFF
-            val byte1 = src[off + 1].toInt() and 0xFF
-            val byte2 = src[off + 2].toInt() and 0xFF
-            val byte3 = src[off + 3].toInt() and 0xFF
-            val value = (byte3 shl 24) or (byte2 shl 16) or (byte1 shl 8) or byte0
-            ((value.toDouble().absoluteValue / TakeRecorderRunnable.Companion.MAX_SAMPLE_32BIT_INT) * Float.MAX_VALUE.toDouble()).toFloat()
+            assert(sampleSizeInBytes == 4)
+            readIntLE(src, off).toFloat()
         }
         AudioFormat.ENCODING_PCM_FLOAT -> {
-            val byte0 = src[off + 0].toInt() and 0xFF
-            val byte1 = src[off + 1].toInt() and 0xFF
-            val byte2 = src[off + 2].toInt() and 0xFF
-            val byte3 = src[off + 3].toInt() and 0xFF
-            Float.fromBits((byte3 shl 24) or (byte2 shl 16) or (byte1 shl 8) or byte0)
+            assert(sampleSizeInBytes == 4)
+            Float.fromBits(readIntLE(src, off))
         }
         else -> throw RuntimeException("unsupported format")
     }
+    return getSampleLevel(value, encoding)
+}
+
+private fun readIntLE(src: ByteArray, off: Int): Int {
+    return (src[off + 3].toInt() shl 24) or
+        ((src[off + 2].toInt() and 0xFF) shl 16) or
+        ((src[off + 1].toInt() and 0xFF) shl 8) or
+        (src[off].toInt() and 0xFF)
 }
 
 /**
