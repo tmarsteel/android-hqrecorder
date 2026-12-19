@@ -65,7 +65,7 @@
     <string name="recordings_delete_confirm_empty">It is empty.</string>
     <string name="recordings_delete_confirm_button">Delete</string>
     <string name="recordings_deleted">%s deleted.</string>
-    <string name="recordings_delete_failed">Some recordings could not be deleted.</string>
+    <string name="recordings_delete_failed">Could not delete the recordings.</string>
 
     <string name="record_target_project">Project: %s</string>
     <string name="record_target_session">Session: %s</string>
@@ -92,11 +92,12 @@
     <string name="dialog_ok">OK</string>
     <string name="dialog_cancel">Cancel</string>
 
-    <string name="toast_take_saved">Take saved.</string>
+    <string name="toast_take_save_failed">The take could not be saved. Open the recordings to try again.</string>
     <string name="toast_take_discarded">Take discarded.</string>
     <string name="toast_undo_take_discard">Keep take</string>
     <string name="toast_cant_listen_invalid_config">Failed to start recording, check the settings</string>
     <string name="toast_cant_start_take_already_recording">An error occurred. Please stop the recording and restart the app.</string>
+    <string name="toast_cant_start_take_storage">Failed to start recording, can\'t write to the storage.</string>
     <string name="toast_cant_listen_still_recording">Can\'t change the configuration, stop the recording first.</string>
     <string name="toast_cant_listen_no_mic_permission">You must grant the app permission to access the microphone.</string>
     <string name="toast_cant_listen_no_config">Can\'t access audio data, check the settings.</string>

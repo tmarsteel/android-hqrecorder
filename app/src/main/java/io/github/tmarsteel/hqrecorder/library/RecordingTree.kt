@@ -1,7 +1,6 @@
 package io.github.tmarsteel.hqrecorder.library
 
 import android.content.Context
-import android.os.CancellationSignal
 import java.time.Instant
 
 /**
@@ -48,8 +47,8 @@ class TakeNode(
     override val path get() = listOf(project, session, name)
     override val children get() = tracks
 
-    val recordedAt: Instant? get() = tracks.minOfOrNull { it.stored.dateAdded }
-    val durationMillis: Long get() = tracks.maxOfOrNull { it.stored.durationMillis } ?: 0
+    val recordedAt: Instant? get() = tracks.minOfOrNull { it.stored.recordedAt }
+    val durationMillis: Long get() = tracks.maxOfOrNull { it.stored.audio?.durationMillis ?: 0 } ?: 0
 }
 
 class TrackNode(
@@ -58,7 +57,7 @@ class TrackNode(
     val take: String,
     /** the file name, including extension */
     override val name: String,
-    val stored: MediaStoreRecordings.StoredTrack,
+    val stored: RecordingStorage.StoredTrack,
 ) : RecordingNode() {
     override val path get() = listOf(project, session, take, name)
     override val children get() = emptyList<RecordingNode>()
@@ -75,21 +74,22 @@ data class LoadedRecordings(
 
 object RecordingTree {
     /**
-     * Migrates legacy recordings, then loads the entire hierarchy. Blocking; must not be called from the main thread.
+     * Saves takes left behind by a crash, then loads the entire hierarchy. Blocking; must not be called from the
+     * main thread.
      */
-    fun load(context: Context, cancellationSignal: CancellationSignal? = null): LoadedRecordings {
+    fun load(context: Context): LoadedRecordings {
         val library = RecordingLibrary.get(context)
-        MediaStoreRecordings.migrateLegacyRecordings(context, library)
-        val tracks = MediaStoreRecordings.queryOwnedTracks(context, cancellationSignal)
+        val storage = RecordingStorage.get(context)
+        storage.tidyUp()
+        val tracks = storage.loadTracks()
 
         // sessions can exist on disk without the library knowing about them, e.g. if the app data was cleared
         tracks
-            .mapNotNull { track -> track.location?.let { it to track.dateAdded } }
-            .groupBy({ (location, _) -> location.project.lowercase() to location.session.lowercase() })
+            .groupBy { it.project.lowercase() to it.session.lowercase() }
             .values
             .forEach { tracksInSession ->
-                val (location, _) = tracksInSession.first()
-                library.registerExistingSession(location.project, location.session, tracksInSession.minOf { it.second })
+                val track = tracksInSession.first()
+                library.registerExistingSession(track.project, track.session, tracksInSession.minOf { it.recordedAt })
             }
 
         val snapshot = library.snapshot()
@@ -100,7 +100,7 @@ object RecordingTree {
         )
     }
 
-    fun build(library: LibrarySnapshot, tracks: List<MediaStoreRecordings.StoredTrack>): List<ProjectNode> {
+    fun build(library: LibrarySnapshot, tracks: List<RecordingStorage.StoredTrack>): List<ProjectNode> {
         val projects = LinkedHashMap<String, ProjectBuilder>()
         fun project(name: String) = projects.getOrPut(name.lowercase()) { ProjectBuilder(name) }
 
@@ -113,19 +113,7 @@ object RecordingTree {
         project(library.currentProject)
 
         for (track in tracks) {
-            val location = track.location
-            if (location != null) {
-                project(location.project).session(location.session).take(location.take).tracks.add(track.displayName to track)
-                continue
-            }
-
-            // not in the hierarchy, probably because migrating a legacy recording failed. Shouldn't get lost, though
-            val (legacyTimestamp, legacyLabel) = track.legacyRecordingTimestampAndLabel
-                ?: (RecordingNames.UNSORTED_SESSION to track.displayName.removeSuffix(RecordingNames.TRACK_FILE_EXTENSION))
-            project(RecordingNames.UNNAMED_PROJECT)
-                .session(RecordingNames.UNSORTED_SESSION)
-                .take(legacyTimestamp)
-                .tracks.add(RecordingNames.trackFileName(legacyLabel) to track)
+            project(track.project).session(track.session).take(track.take).tracks.add(track)
         }
 
         return projects.values
@@ -170,20 +158,12 @@ object RecordingTree {
     }
 
     private class TakeBuilder(val name: String) {
-        val tracks = ArrayList<Pair<String, MediaStoreRecordings.StoredTrack>>()
+        val tracks = ArrayList<RecordingStorage.StoredTrack>()
 
         fun build(project: String, session: String): TakeNode {
-            // names must be unique, e.g. for exporting. They already are unless tracks from outside the hierarchy
-            // are grouped together here
-            val usedBaseNames = ArrayList<String>(tracks.size)
             val trackNodes = tracks
-                .sortedBy { (_, track) -> track.id }
-                .map { (fileName, track) ->
-                    val extension = fileName.substring(fileName.lastIndexOf('.').coerceAtLeast(0))
-                    val baseName = RecordingNames.makeUnique(fileName.removeSuffix(extension), usedBaseNames)
-                    usedBaseNames.add(baseName)
-                    TrackNode(project, session, name, baseName + extension, track)
-                }
+                .map { TrackNode(project, session, name, it.file.name, it) }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
             return TakeNode(project, session, name, trackNodes)
         }
     }

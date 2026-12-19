@@ -44,6 +44,11 @@ class StartNewTakeCommand : Parcelable {
              */
             INVALID_STATE,
 
+            /**
+             * The files for the take could not be created.
+             */
+            STORAGE_ERROR,
+
             ;
         }
 

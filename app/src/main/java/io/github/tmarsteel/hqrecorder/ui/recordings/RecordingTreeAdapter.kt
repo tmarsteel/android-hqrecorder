@@ -129,8 +129,8 @@ class RecordingTreeAdapter(
                 },
             )
             is TrackNode -> listOfNotNull(
-                context.getString(R.string.recordings_metrics, node.stored.sampleRate, node.stored.bitsPerSample),
-                formatDuration(node.stored.durationMillis),
+                node.stored.audio?.let { context.getString(R.string.recordings_metrics, it.sampleRate, it.bitsPerSample) },
+                node.stored.audio?.let { formatDuration(it.durationMillis) },
                 Formatter.formatShortFileSize(context, node.stored.sizeInBytes),
             )
         }

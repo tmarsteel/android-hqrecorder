@@ -21,9 +21,8 @@ import io.github.tmarsteel.hqrecorder.databinding.FragmentRecordingsBinding
 import io.github.tmarsteel.hqrecorder.library.HierarchyExporter
 import io.github.tmarsteel.hqrecorder.library.ProjectNode
 import io.github.tmarsteel.hqrecorder.library.TakeNode
-import io.github.tmarsteel.hqrecorder.library.MediaStoreRecordings
-import io.github.tmarsteel.hqrecorder.library.RecordingLibrary
 import io.github.tmarsteel.hqrecorder.library.RecordingNode
+import io.github.tmarsteel.hqrecorder.library.RecordingStorage
 import io.github.tmarsteel.hqrecorder.library.RecordingTree
 import io.github.tmarsteel.hqrecorder.library.SessionNode
 import io.github.tmarsteel.hqrecorder.library.TrackNode
@@ -197,20 +196,21 @@ class RecordingsFragment : Fragment(), RecordingTreeAdapter.Listener {
     private fun delete(node: RecordingNode) {
         val context = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
-            val nFailed = try {
+            val deleted = try {
                 withContext(Dispatchers.IO) {
-                    MediaStoreRecordings.delete(context, RecordingLibrary.get(context), node)
+                    RecordingStorage.get(context).delete(node)
                 }
+                true
             }
             catch (e: CancellationException) {
                 throw e
             }
             catch (e: Exception) {
                 Log.e(javaClass.name, "Failed to delete ${node.path}", e)
-                -1
+                false
             }
             _binding?.let { binding ->
-                val message = if (nFailed == 0) {
+                val message = if (deleted) {
                     getString(R.string.recordings_deleted, node.name)
                 } else {
                     getString(R.string.recordings_delete_failed)

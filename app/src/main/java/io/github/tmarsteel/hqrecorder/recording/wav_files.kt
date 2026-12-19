@@ -41,6 +41,9 @@ private data object WavConstants {
     val SIGIL_FORMAT = "fmt ".toByteArray(Charsets.US_ASCII)
     val SIGIL_DATA = "data".toByteArray(Charsets.US_ASCII)
 
+    /** size of everything before the samples, as written by [WavFileWriter] */
+    const val HEADER_SIZE = 44L
+
     fun computeFrameSize(bitsPerSample: UShort, nChannels: UShort): Int {
         return (nChannels * ((bitsPerSample + 7u) / 8u)).toInt()
     }
@@ -121,15 +124,47 @@ class WavFileWriter(
     private var closed = false
     override fun close() {
         check(!closed)
+        assurePreamble()
         closed = true
         flush()
-        val fileSize = raf.length()
-        raf.seek(0x04)
-        raf.writeLEInt(fileSize.toInt() - 8)
-        raf.seek(0x28)
-        raf.writeLEInt(fileSize.toInt() - 44)
+        raf.writeWavSizes()
         raf.close()
     }
+}
+
+/**
+ * Completes a file written by [WavFileWriter] that was not closed properly, e.g. because the app crashed. Has no effect
+ * on files that are okay.
+ * @return whether there is any audio in the file. If not, the file is not modified.
+ */
+fun repairWavFile(file: File): Boolean {
+    val lastModified = file.lastModified()
+    RandomAccessFile(file, "rw").use { raf ->
+        if (raf.length() <= WavConstants.HEADER_SIZE) {
+            return false
+        }
+        raf.seek(0x20)
+        val frameSize = raf.read() or (raf.read() shl 8)
+        if (frameSize == 0) {
+            throw InvalidWavFileException("The frame size is 0")
+        }
+        val nFrames = (raf.length() - WavConstants.HEADER_SIZE) / frameSize
+        if (nFrames == 0L) {
+            return false
+        }
+        raf.setLength(WavConstants.HEADER_SIZE + nFrames * frameSize)
+        raf.writeWavSizes()
+    }
+    file.setLastModified(lastModified)
+    return true
+}
+
+private fun RandomAccessFile.writeWavSizes() {
+    val fileSize = length()
+    seek(0x04)
+    writeLEInt((fileSize - 8).toInt())
+    seek(0x28)
+    writeLEInt((fileSize - WavConstants.HEADER_SIZE).toInt())
 }
 
 /**

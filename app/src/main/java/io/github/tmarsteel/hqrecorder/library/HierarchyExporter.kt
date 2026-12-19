@@ -28,7 +28,9 @@ object HierarchyExporter {
     private const val COPY_BUFFER_SIZE = 1024 * 1024
     private const val FREE_SPACE_MARGIN_BYTES = 16L * 1024 * 1024
 
-    private fun fileProviderAuthority(context: Context) = "${context.packageName}.exports"
+    private fun uriForSharing(context: Context, file: File): Uri {
+        return FileProvider.getUriForFile(context, "${context.packageName}.exports", file)
+    }
 
     /**
      * Creates an intent that shares [node] with other apps. For anything but a [TrackNode] this builds a ZIP
@@ -42,12 +44,11 @@ object HierarchyExporter {
         onProgress: (Long, Long) -> Unit,
     ): Intent {
         if (node is TrackNode) {
-            return buildSendIntent(node.stored.uri, node.stored.mimeType, node.name)
+            return buildSendIntent(uriForSharing(context, node.stored.file), RecordingStorage.TRACK_MIME_TYPE, node.name)
         }
 
         val zipFile = writeZip(context, node, onProgress)
-        val zipUri = FileProvider.getUriForFile(context, fileProviderAuthority(context), zipFile)
-        return buildSendIntent(zipUri, ZIP_MIME_TYPE, zipFile.name)
+        return buildSendIntent(uriForSharing(context, zipFile), ZIP_MIME_TYPE, zipFile.name)
     }
 
     private fun buildSendIntent(uri: Uri, mimeType: String, label: String): Intent {
@@ -88,11 +89,9 @@ object HierarchyExporter {
                 onProgress(bytesDone, totalBytes)
                 for (track in tracks) {
                     val entry = ZipEntry(track.path.joinToString("/"))
-                    entry.time = track.stored.dateAdded.toEpochMilli()
+                    entry.time = track.stored.recordedAt.toEpochMilli()
                     zipOut.putNextEntry(entry)
-                    val audioIn = context.contentResolver.openInputStream(track.stored.uri)
-                        ?: throw IOException("Could not open ${track.stored.uri}")
-                    audioIn.use {
+                    track.stored.file.inputStream().use { audioIn ->
                         while (true) {
                             ensureActive()
                             val nRead = audioIn.read(buffer)

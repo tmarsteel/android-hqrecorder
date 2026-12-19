@@ -6,13 +6,13 @@ import android.os.Parcelable
 import kotlinx.parcelize.Parcelize
 
 /**
- * For a take that was finished with [FinishTakeCommand.retainTake] being `false`,
+ * For a take that was finished with [FinishTakeCommand.save] being `false`,
  * retroactively makes the take visible to the user / switches to `true`.
  */
 @Parcelize
 data class RetainTakeCommand(
     /**
-     * see [FinishTakeCommand.Response.moveToMediaStoreId]
+     * see [FinishTakeCommand.TakeResult.retainableTakeId]
      */
     val id: Int,
 ) : Parcelable {

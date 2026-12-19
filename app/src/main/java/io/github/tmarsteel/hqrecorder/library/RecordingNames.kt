@@ -12,9 +12,6 @@ import java.util.Locale
 object RecordingNames {
     const val UNNAMED_PROJECT = "Unnamed Project"
 
-    /** Recordings that couldn't be sorted into the hierarchy (e.g. a failed migration) are shown under this session. */
-    const val UNSORTED_SESSION = "Unsorted"
-
     private const val MAX_NAME_LENGTH = 100
 
     private val ILLEGAL_CHARACTERS = Regex("[\\u0000-\\u001F<>:\"/\\\\|?*]")
@@ -55,8 +52,6 @@ object RecordingNames {
      * @return the number of a take named according to [takeName], or `null` if the name doesn't follow that scheme.
      */
     fun parseTakeNumber(takeName: String): Int? = TAKE_NAME_PATTERN.matchEntire(takeName)?.groupValues?.get(1)?.toIntOrNull()
-
-    fun trackFileName(trackLabel: String): String = trackBaseName(trackLabel) + TRACK_FILE_EXTENSION
 
     /**
      * @return file names for all the tracks of one take, in the same order; unique even if labels are not.

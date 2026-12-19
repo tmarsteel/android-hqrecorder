@@ -16,11 +16,12 @@ import androidx.core.content.getSystemService
 import io.github.tmarsteel.hqrecorder.MainActivity
 import io.github.tmarsteel.hqrecorder.R
 import io.github.tmarsteel.hqrecorder.library.RecordingLibrary
+import io.github.tmarsteel.hqrecorder.library.RecordingStorage
 import io.github.tmarsteel.hqrecorder.util.bytesPerSecond
 import io.github.tmarsteel.hqrecorder.util.minBufferSizeInBytes
+import java.io.IOException
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentSkipListMap
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -126,42 +127,54 @@ class RecordingService : Service() {
 
     override fun onDestroy() {
         Log.i(javaClass.name, "onDestroy")
-        retainableTakesGcThread.interrupt()
-        retainableTakesGcThread.join()
-        retainableTakes.forEach { it.value.discard() }
-        retainableTakes.clear()
+        retainableTakesHandler.removeCallbacksAndMessages(null)
+        retainableTakes.keys.toList().forEach(::discardRetainableTake)
     }
 
-    val retainableTakes = ConcurrentSkipListMap<Int, TakeToMediaStoreMover>()
-    val retainableTakesGcThread = thread(start = true) {
-        while (true) {
-            val takesIterator = retainableTakes.iterator()
-            while (takesIterator.hasNext()) {
-                val (_, take) = takesIterator.next()
-                if (take.shouldDiscard(TAKE_LIFETIME)) {
-                    takesIterator.remove()
-                    take.discard()
-                }
-            }
+    /**
+     * Takes the user discarded, but can still change their mind about; see [RetainTakeCommand]. Only to be used on the
+     * main thread.
+     */
+    private val retainableTakes = HashMap<Int, RecordingStorage.PendingTake>()
+    private var nextRetainableTakeId = 0
+    private val retainableTakesHandler = Handler(Looper.getMainLooper())
 
-            try {
-                Thread.sleep(TAKE_LIFETIME.inWholeMilliseconds)
-            }
-            catch (_: InterruptedException) {
-                break
-            }
+    private fun addRetainableTake(take: RecordingStorage.PendingTake): Int {
+        val id = nextRetainableTakeId++
+        retainableTakes[id] = take
+        retainableTakesHandler.postDelayed({ discardRetainableTake(id) }, TAKE_LIFETIME.inWholeMilliseconds)
+        return id
+    }
+
+    private fun discardRetainableTake(id: Int) {
+        val take = retainableTakes.remove(id)
+            ?: return
+
+        try {
+            take.discard()
         }
+        catch (e: IOException) {
+            Log.e(javaClass.name, "Failed to discard a take", e)
+        }
+        val storage = RecordingStorage.get(applicationContext)
+        thread(name = "EmptyTrash") { storage.emptyTrash() }
     }
 
     private fun tryRetainTake(id: Int): Boolean {
         val take = retainableTakes.remove(id)
             ?: return false
 
+        return trySaveTake(take)
+    }
+
+    private fun trySaveTake(take: RecordingStorage.PendingTake): Boolean {
         try {
-            take.assureFilesAreInMediaStore()
+            take.save()
             return true
         }
-        catch (_: TakeToMediaStoreMover.TakeDiscardedException) {
+        catch (e: IOException) {
+            Log.e(javaClass.name, "Failed to save a take", e)
+            take.abandon()
             return false
         }
     }
@@ -191,7 +204,7 @@ class RecordingService : Service() {
                 }
                 FinishTakeCommand.WHAT_VALUE -> {
                     val command = FinishTakeCommand.fromMessage(msg)!!
-                    val response = state.finishTake()
+                    val response = state.finishTake(command)
                     Log.i(javaClass.name, "command = $command, response = $response")
                     msg.replyTo?.send(FinishTakeCommand.Response.buildMessage(response))
                 }
@@ -213,7 +226,7 @@ class RecordingService : Service() {
         fun updateRecordingConfig(config: RecordingConfig): UpdateRecordingConfigCommand.Response
         fun startOrStopListening(command: StartOrStopListeningCommand, subscriber: Messenger?): StartOrStopListeningCommand.Response
         fun startNewTake(): StartNewTakeCommand.Response
-        fun finishTake(): FinishTakeCommand.Response
+        fun finishTake(command: FinishTakeCommand): FinishTakeCommand.Response
         fun onUnbind()
         fun forceStop()
     }
@@ -254,7 +267,7 @@ class RecordingService : Service() {
             )
         }
 
-        override fun finishTake(): FinishTakeCommand.Response {
+        override fun finishTake(command: FinishTakeCommand): FinishTakeCommand.Response {
             return FinishTakeCommand.Response.INVALID_STATE
         }
 
@@ -341,7 +354,7 @@ class RecordingService : Service() {
             )
         }
 
-        override fun finishTake(): FinishTakeCommand.Response {
+        override fun finishTake(command: FinishTakeCommand): FinishTakeCommand.Response {
             return FinishTakeCommand.Response.INVALID_STATE
         }
 
@@ -380,7 +393,6 @@ class RecordingService : Service() {
         val listeningRunnable: TakeRecorderRunnable
         init {
             val (thread, runnable) = TakeRecorderRunnable.setUpNewThread(
-                applicationContext,
                 configuredState.config.tracks,
                 configuredState.channelMask,
                 audioRecord,
@@ -412,10 +424,6 @@ class RecordingService : Service() {
             if (listeningThread.isAlive) {
                 check(!listeningRunnable.isRecording)
                 listeningRunnable.executeCommandSync(TakeRecorderRunnable.Command.StopListening)
-            }
-
-            if (retainableTakesGcThread.isAlive) {
-                retainableTakesGcThread.interrupt()
             }
 
             state = configuredState
@@ -458,21 +466,34 @@ class RecordingService : Service() {
             )
         }
 
-        private fun addRetainableTake(mover: TakeToMediaStoreMover): Int {
-            while (true) {
-                val idCandidate = (retainableTakes.keys.maxOrNull() ?: -1) + 1
-                if (retainableTakes.putIfAbsent(idCandidate, mover) == null) {
-                    return idCandidate
-                }
-            }
-        }
-
-        private fun assureTakeFinished(startNext: Boolean): TakeRecorderRunnable.Command.UnsavedTakeResponse? {
+        /**
+         * @return the finished take, or `null` if not currently recording
+         */
+        private fun assureTakeFinished(nextTake: TakeRecorderRunnable.PreparedTake?): RecordingStorage.PendingTake? {
             if (!listeningThread.isAlive || !listeningRunnable.isRecording) {
                 return null
             }
 
-            return listeningRunnable.executeCommandSync(TakeRecorderRunnable.Command.FinishTake(startNext))
+            return listeningRunnable.executeCommandSync(TakeRecorderRunnable.Command.FinishTake(nextTake)).finishedTake
+        }
+
+        private fun tryPrepareNextTake(): TakeRecorderRunnable.PreparedTake? {
+            try {
+                val target = RecordingLibrary.get(applicationContext).resolveRecordingTarget()
+                val take = RecordingStorage.get(applicationContext)
+                    .createPendingTake(target, configuredState.config.tracks.map { it.label })
+                try {
+                    return listeningRunnable.prepareTake(take)
+                }
+                catch (e: IOException) {
+                    take.discard()
+                    throw e
+                }
+            }
+            catch (e: IOException) {
+                Log.e(javaClass.name, "Failed to create the files for the next take", e)
+                return null
+            }
         }
 
         override fun startNewTake(): StartNewTakeCommand.Response {
@@ -480,25 +501,29 @@ class RecordingService : Service() {
                 return StartNewTakeCommand.Response(StartNewTakeCommand.Response.Result.ALREADY_RECORDING)
             }
 
-            val target = RecordingLibrary.get(applicationContext).resolveRecordingTarget()
-            listeningRunnable.executeCommandSync(TakeRecorderRunnable.Command.FinishTake(startNext = true, nextTakeTarget = target))
+            val nextTake = tryPrepareNextTake()
+                ?: return StartNewTakeCommand.Response(StartNewTakeCommand.Response.Result.STORAGE_ERROR)
+            listeningRunnable.executeCommandSync(TakeRecorderRunnable.Command.FinishTake(nextTake))
             updateNotification(currentlyRecording = true)
             return StartNewTakeCommand.Response(
                 StartNewTakeCommand.Response.Result.RECORDING
             )
         }
 
-        override fun finishTake(): FinishTakeCommand.Response {
-            val finishResponse = assureTakeFinished(startNext = false)
-            if (finishResponse == null) {
+        override fun finishTake(command: FinishTakeCommand): FinishTakeCommand.Response {
+            if (!listeningThread.isAlive || !listeningRunnable.isRecording) {
                 return FinishTakeCommand.Response.INVALID_STATE
             }
 
+            val nextTake = if (command.startNext) tryPrepareNextTake() else null
+            val finishedTake = assureTakeFinished(nextTake)!!
             return FinishTakeCommand.Response(
                 result = FinishTakeCommand.Response.Result.TAKE_FINISHED,
                 FinishTakeCommand.TakeResult(
                     wasRecording = true,
-                    finishResponse.mover?.let(this::addRetainableTake),
+                    saved = command.save && trySaveTake(finishedTake),
+                    retainableTakeId = if (command.save) null else addRetainableTake(finishedTake),
+                    nextTakeStarted = nextTake != null,
                 )
             )
         }
@@ -514,8 +539,7 @@ class RecordingService : Service() {
         }
 
         override fun forceStop() {
-            val response = assureTakeFinished(startNext = false)
-            response?.mover?.assureFilesAreInMediaStore()
+            assureTakeFinished(nextTake = null)?.let(::trySaveTake)
 
             internalStopListening(null)
             // now in configured state

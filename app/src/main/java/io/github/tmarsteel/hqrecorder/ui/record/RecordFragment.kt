@@ -116,12 +116,10 @@ class RecordFragment : Fragment() {
             this.startOrStop()
         }
         binding.recordControl.recordSaveAndNextBt.setOnClickListener {
-            this.finishTake(true)
-            this.startRecordingNextTake()
+            this.finishTake(save = true, startNext = true)
         }
         binding.recordControl.recordDiscardAndNextBt.setOnClickListener {
-            this.finishTake(false)
-            this.startRecordingNextTake()
+            this.finishTake(save = false, startNext = true)
         }
         tracksAdapter = RecordTrackAdapter(requireContext())
         binding.recordTrackList.adapter = tracksAdapter
@@ -349,22 +347,25 @@ class RecordFragment : Fragment() {
         binding.recordControl.recordDiscardAndNextBt.isEnabled = enabled && isRecording
     }
 
-    private fun finishTake(saveImmediately: Boolean) {
+    private fun finishTake(save: Boolean, startNext: Boolean) {
         serviceInteractionQueue.put { comm ->
             val response = FinishTakeCommand.Response.fromMessage(
-                comm.exchangeWithService(FinishTakeCommand.buildMessage())
+                comm.exchangeWithService(FinishTakeCommand.buildMessage(save, startNext))
             )
             when (response.result) {
                 FinishTakeCommand.Response.Result.TAKE_FINISHED -> {
-                    if (saveImmediately) {
-                        comm.exchangeWithService(RetainTakeCommand.buildMessage(response.takeResult.moveToMediaStoreId!!))
-                    } else {
+                    if (startNext) {
+                        // the next take can be in a new session
+                        refreshRecordTarget()
+                    }
+                    val retainableTakeId = response.takeResult.retainableTakeId
+                    if (save && !response.takeResult.saved) {
+                        Snackbar.make(binding.root, R.string.toast_take_save_failed, Snackbar.LENGTH_LONG).show()
+                    } else if (startNext && !response.takeResult.nextTakeStarted) {
+                        Snackbar.make(binding.root, R.string.toast_cant_start_take_storage, Snackbar.LENGTH_LONG).show()
+                    } else if (retainableTakeId != null) {
                         Snackbar.make(binding.root, R.string.toast_take_discarded, Snackbar.LENGTH_LONG)
-                            .setAction(R.string.toast_undo_take_discard, {
-                                serviceInteractionQueue.put { comm ->
-                                    comm.exchangeWithService(RetainTakeCommand.buildMessage(response.takeResult.moveToMediaStoreId!!))
-                                }
-                            })
+                            .setAction(R.string.toast_undo_take_discard) { retainTake(retainableTakeId) }
                             .show()
                     }
                 }
@@ -372,6 +373,17 @@ class RecordFragment : Fragment() {
                 FinishTakeCommand.Response.Result.INVALID_STATE -> {
                     Snackbar.make(binding.root, R.string.toast_cant_finish_not_recording, Snackbar.LENGTH_SHORT).show()
                 }
+            }
+        }
+    }
+
+    private fun retainTake(id: Int) {
+        serviceInteractionQueue.put { comm ->
+            val response = RetainTakeCommand.Response.fromMessage(
+                comm.exchangeWithService(RetainTakeCommand.buildMessage(id))
+            )!!
+            if (!response.success) {
+                Snackbar.make(binding.root, R.string.toast_take_save_failed, Snackbar.LENGTH_LONG).show()
             }
         }
     }
@@ -390,6 +402,10 @@ class RecordFragment : Fragment() {
                     Snackbar.make(binding.root, R.string.toast_cant_listen_invalid_config, Snackbar.LENGTH_LONG).show()
                 }
 
+                StartNewTakeCommand.Response.Result.STORAGE_ERROR -> {
+                    Snackbar.make(binding.root, R.string.toast_cant_start_take_storage, Snackbar.LENGTH_LONG).show()
+                }
+
                 StartNewTakeCommand.Response.Result.ALREADY_RECORDING -> {
                     Snackbar.make(binding.root, R.string.toast_cant_start_take_already_recording, Snackbar.LENGTH_LONG).show()
                 }
@@ -399,7 +415,7 @@ class RecordFragment : Fragment() {
 
     private fun startOrStop() {
         if (isRecording) {
-            finishTake(saveImmediately = true)
+            finishTake(save = true, startNext = false)
         } else {
             startRecordingNextTake()
         }

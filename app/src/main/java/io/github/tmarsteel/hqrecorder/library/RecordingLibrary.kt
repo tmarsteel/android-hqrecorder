@@ -8,8 +8,8 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
- * Keeps track of the projects and sessions the user has set up, including empty ones (the actual audio lives in
- * the MediaStore, see [MediaStoreRecordings]), and of the project new takes are recorded into.
+ * Keeps track of the projects and sessions the user has set up, including empty ones (the actual audio is
+ * managed by [RecordingStorage]), and of the project new takes are recorded into.
  *
  * New takes go into the session of the current project that was created on the same day (by its creation
  * timestamp, not its name); if there is none, a new session is created for the day. The user can override this by
@@ -140,7 +140,7 @@ class RecordingLibrary private constructor(appContext: Context) {
     }
 
     /**
-     * Forgets about a project and all its sessions. Doesn't touch any recordings, see [MediaStoreRecordings.delete].
+     * Forgets about a project and all its sessions. Doesn't touch any recordings, see [RecordingStorage.delete].
      * If it is the current project, [RecordingNames.UNNAMED_PROJECT] becomes the current one.
      */
     @Synchronized
@@ -181,7 +181,7 @@ class RecordingLibrary private constructor(appContext: Context) {
     }
 
     /**
-     * Forgets about a session. Doesn't touch any recordings, see [MediaStoreRecordings.delete].
+     * Forgets about a session. Doesn't touch any recordings, see [RecordingStorage.delete].
      */
     @Synchronized
     fun deleteSession(projectName: String, sessionName: String) {

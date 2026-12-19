@@ -6,18 +6,27 @@ import android.os.Parcelable
 import kotlinx.parcelize.Parcelize
 
 /**
- * Finalizes the current take, storing all data to disk. The data will be deleted soon; retain the data using [RetainTakeCommand]
- * with [Response.moveToMediaStoreId]
+ * Finishes the current take.
  */
 @Parcelize
-class FinishTakeCommand : Parcelable {
+data class FinishTakeCommand(
+    /**
+     * Whether to keep the take. If `false`, it will be deleted soon; until then, it can be retained using
+     * [RetainTakeCommand] with [TakeResult.retainableTakeId].
+     */
+    val save: Boolean,
+    /**
+     * Whether to start the next take right where the current one ends, without losing any audio in between.
+     */
+    val startNext: Boolean,
+) : Parcelable {
     companion object {
         const val WHAT_VALUE = 4
 
-        fun buildMessage(): Message {
+        fun buildMessage(save: Boolean, startNext: Boolean): Message {
             val message = Message.obtain(null, WHAT_VALUE)
             message.data = Bundle()
-            message.data.putParcelable(null, FinishTakeCommand())
+            message.data.putParcelable(null, FinishTakeCommand(save, startNext))
             return message
         }
 
@@ -35,9 +44,20 @@ class FinishTakeCommand : Parcelable {
         val wasRecording: Boolean,
 
         /**
-         * Use with [RetainTakeCommand]; is not null iff [wasRecording] is `true`.
+         * Whether the take was saved. Can be `false` despite [FinishTakeCommand.save] if there is a problem with the
+         * storage. The audio is kept then, and saving it is attempted again later.
          */
-        val moveToMediaStoreId: Int?,
+        val saved: Boolean,
+
+        /**
+         * Use with [RetainTakeCommand]; is not null iff the take was finished with [FinishTakeCommand.save] = `false`.
+         */
+        val retainableTakeId: Int?,
+
+        /**
+         * Can be `false` despite [FinishTakeCommand.startNext] if there is a problem with the storage.
+         */
+        val nextTakeStarted: Boolean,
     ) : Parcelable
 
     @Parcelize
@@ -72,7 +92,12 @@ class FinishTakeCommand : Parcelable {
             val INVALID_STATE: Response
                 get() = Response(
                     result = FinishTakeCommand.Response.Result.INVALID_STATE,
-                    takeResult = FinishTakeCommand.TakeResult(wasRecording = false, moveToMediaStoreId = null),
+                    takeResult = FinishTakeCommand.TakeResult(
+                        wasRecording = false,
+                        saved = false,
+                        retainableTakeId = null,
+                        nextTakeStarted = false,
+                    ),
                 )
         }
     }

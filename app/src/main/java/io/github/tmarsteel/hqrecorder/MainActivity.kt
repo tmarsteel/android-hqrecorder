@@ -1,21 +1,27 @@
 package io.github.tmarsteel.hqrecorder
 
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.findNavController
 import androidx.navigation.ui.AppBarConfiguration
 import androidx.navigation.ui.setupActionBarWithNavController
 import androidx.navigation.ui.setupWithNavController
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import io.github.tmarsteel.hqrecorder.databinding.ActivityMainBinding
+import io.github.tmarsteel.hqrecorder.library.RecordingStorage
 import io.github.tmarsteel.hqrecorder.recording.RecordingConfig
 import io.github.tmarsteel.hqrecorder.ui.RecordingConfigViewModel
 import io.github.tmarsteel.hqrecorder.util.CoroutinePermissionRequester
 import io.github.tmarsteel.hqrecorder.util.GsonInSharedPreferencesDelegate.Companion.gsonInSharedPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.io.IOException
 
 class MainActivity : AppCompatActivity() {
 
@@ -60,6 +66,16 @@ class MainActivity : AppCompatActivity() {
         )
         setupActionBarWithNavController(navController, appBarConfiguration)
         navView.setupWithNavController(navController)
+
+        // before the next take is recorded, so that takes left behind by a crash are numbered in the right order
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                RecordingStorage.get(applicationContext).tidyUp()
+            }
+            catch (e: IOException) {
+                Log.e(this@MainActivity.javaClass.name, "Failed to tidy up the recordings", e)
+            }
+        }
     }
 
     override fun onRequestPermissionsResult(

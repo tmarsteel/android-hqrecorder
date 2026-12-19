@@ -1,27 +1,19 @@
 package io.github.tmarsteel.hqrecorder.recording
 
-import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.os.Messenger
 import android.util.Log
-import io.github.tmarsteel.hqrecorder.library.RecordingTarget
+import io.github.tmarsteel.hqrecorder.library.RecordingStorage
 import io.github.tmarsteel.hqrecorder.util.convertSampleToFloat32
 import io.github.tmarsteel.hqrecorder.util.extractSampleBytes
-import java.io.Closeable
-import java.io.File
 import java.nio.ByteBuffer
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatterBuilder
-import java.time.temporal.ChronoField
-import java.util.Locale
 import kotlin.math.max
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.measureTime
 
 class TakeRecorderRunnable private constructor(
-    val context: Context,
     val tracks: List<RecordingConfig.InputTrackConfig>,
     val channelMask: ChannelMask,
     val audioRecord: AudioRecord,
@@ -41,7 +33,6 @@ class TakeRecorderRunnable private constructor(
         val sourceFormat = audioRecord.format
         return tracks.map { track ->
             TrackInListening(
-                this@TakeRecorderRunnable.context,
                 track,
                 sourceFormat,
                 channelMask.channels.indexOf(track.leftOrMonoDeviceChannel),
@@ -58,7 +49,7 @@ class TakeRecorderRunnable private constructor(
         Log.i(javaClass.name, "Starting to listen")
         try {
             var currentTakeStartedAtNanos: Long = 0
-            var currentTakeTarget: RecordingTarget? = null
+            var currentTake: RecordingStorage.PendingTake? = null
             listenLoop@while (true) {
                 buffer.clear()
                 val readResult = audioRecord.read(buffer, buffer.capacity(), AudioRecord.READ_NON_BLOCKING)
@@ -92,32 +83,20 @@ class TakeRecorderRunnable private constructor(
 
                 var commandNeedsListeningToStop = false
                 rcChannel.processNextCommand { nextCommand ->
-                    val pendingMove: TakeToMediaStoreMover?
-                    if (isRecording) {
-                        val finishedAt = System.nanoTime()
-                        pendingMove = TakeToMediaStoreMover(
-                            context,
-                            trackStates.map {
-                                it.finishTake()
-                            },
-                            finishedAt,
-                            currentTakeTarget!!,
-                        )
+                    val finishedTake = currentTake
+                    if (finishedTake != null) {
+                        trackStates.forEach { it.finishTake() }
+                        currentTake = null
                         isRecording = false
-                    } else {
-                        pendingMove = null
                     }
 
                     when (nextCommand) {
                         is Command.FinishTake -> {
-                            if (nextCommand.startNext) {
-                                currentTakeTarget = checkNotNull(nextCommand.nextTakeTarget) {
-                                    "The target of the next take must be given when starting it"
+                            if (nextCommand.nextTake != null) {
+                                trackStates.zip(nextCommand.nextTake.writers).forEach { (trackState, writer) ->
+                                    trackState.startNewTake(writer)
                                 }
-                                val timestamp = LocalDateTime.now()
-                                trackStates.forEach {
-                                    it.startNewTake(timestamp)
-                                }
+                                currentTake = nextCommand.nextTake.take
                                 currentTakeStartedAtNanos = System.nanoTime()
                                 isRecording = true
                             }
@@ -129,7 +108,7 @@ class TakeRecorderRunnable private constructor(
                         }
                     }
 
-                    return@processNextCommand Command.UnsavedTakeResponse(pendingMove)
+                    return@processNextCommand Command.Response(finishedTake)
                 }
 
                 if (commandNeedsListeningToStop) {
@@ -181,6 +160,29 @@ class TakeRecorderRunnable private constructor(
         return rcChannel.executeCommand(command, AUDIO_POLL_DELAY * 1.1)
     }
 
+    /**
+     * Opens the files for [take], so that the recording thread doesn't have to spend time on that.
+     */
+    fun prepareTake(take: RecordingStorage.PendingTake): PreparedTake {
+        val writers = ArrayList<WavFileWriter>(tracks.size)
+        try {
+            tracks.zip(take.trackFiles).forEach { (track, file) ->
+                writers.add(WavFileWriter(file, track.rightDeviceChannel != null, audioRecord.format))
+            }
+        }
+        catch (e: Throwable) {
+            writers.forEach { it.raf.close() }
+            throw e
+        }
+        return PreparedTake(take, writers)
+    }
+
+    class PreparedTake(
+        val take: RecordingStorage.PendingTake,
+        /** one for each of [tracks] */
+        val writers: List<WavFileWriter>,
+    )
+
     @Volatile
     var result: Result? = null
         private set
@@ -193,22 +195,26 @@ class TakeRecorderRunnable private constructor(
 
     sealed class Command {
         /**
-         * @param nextTakeTarget where the next take will be stored, required iff [startNext]
+         * Finishes the current take, if there is one.
+         * @param nextTake if given, starts right where the current take ends, without losing any audio;
+         * see [prepareTake]
          */
-        data class FinishTake(val startNext: Boolean, val nextTakeTarget: RecordingTarget? = null) : Command(), NonBlockingThreadRemoteControl.RcCommand<UnsavedTakeResponse>
-        object StopListening : Command(), NonBlockingThreadRemoteControl.RcCommand<UnsavedTakeResponse>
+        class FinishTake(val nextTake: PreparedTake?) : Command(), NonBlockingThreadRemoteControl.RcCommand<Response>
+        object StopListening : Command(), NonBlockingThreadRemoteControl.RcCommand<Response>
 
-        data class UnsavedTakeResponse(val mover: TakeToMediaStoreMover?)
+        /**
+         * @param finishedTake the take that was being recorded when the command was received; its files are closed
+         */
+        class Response(val finishedTake: RecordingStorage.PendingTake?)
     }
 
     private data class TrackInListening(
-        val context: Context,
         val track: RecordingConfig.InputTrackConfig,
         val sourceFormat: AudioFormat,
         val leftOrMonoChannelSampleIndexInFrame: Int,
         val rightChannelSampleIndexInFrame: Int?,
     ) {
-        private var currentTake: TakeInRecording? = null
+        private var currentWriter: WavFileWriter? = null
 
         var leftStatusSample: Float = 0.0f
             private set
@@ -242,7 +248,7 @@ class TakeRecorderRunnable private constructor(
                 allSamplesSizeInBytes += sampleSizeInBytes
             }
 
-            currentTake?.writeSampleData(copyBuffer, 0, allSamplesSizeInBytes)
+            currentWriter?.writeSampleData(copyBuffer, 0, allSamplesSizeInBytes)
         }
 
         private fun accumulateSampleForStatus(accumulator: Float, nextSample: Float): Float {
@@ -250,61 +256,21 @@ class TakeRecorderRunnable private constructor(
         }
 
         fun flushDataToDisk() {
-            currentTake?.flush()
+            currentWriter?.flush()
         }
 
-        fun finishTake(): TakeToMediaStoreMover.TakeFile {
-            check(currentTake != null)
-            currentTake!!.close()
-            val data = currentTake!!.moverData
-            currentTake = null
-            return data
+        fun finishTake() {
+            currentWriter!!.close()
+            currentWriter = null
         }
 
-        fun startNewTake(timestamp: LocalDateTime) {
-            check(currentTake == null)
-            currentTake = TakeInRecording(timestamp)
-        }
-
-        private inner class TakeInRecording(
-            takeTimestamp: LocalDateTime,
-        ) : Closeable {
-            private val writer = WavFileWriter(
-                File.createTempFile("take_${TIMESTAMP_FORMAT.format(takeTimestamp)}_track${track.id}", "wav"),
-                track.rightDeviceChannel != null,
-                sourceFormat,
-            )
-
-            val moverData = TakeToMediaStoreMover.TakeFile(
-                writer.targetFile,
-                track.label,
-            )
-
-            fun writeSampleData(src: ByteArray, off: Int, len: Int) {
-                writer.writeSampleData(src, off, len)
-            }
-
-            fun flush() {
-                writer.flush()
-            }
-
-            override fun close() {
-                writer.close()
-            }
+        fun startNewTake(writer: WavFileWriter) {
+            check(currentWriter == null)
+            currentWriter = writer
         }
     }
 
     companion object {
-        val TIMESTAMP_FORMAT = DateTimeFormatterBuilder()
-            .appendValue(ChronoField.YEAR, 4)
-            .appendValue(ChronoField.MONTH_OF_YEAR, 2)
-            .appendValue(ChronoField.DAY_OF_MONTH, 2)
-            .appendLiteral('_')
-            .appendValue(ChronoField.HOUR_OF_DAY, 2)
-            .appendValue(ChronoField.MINUTE_OF_HOUR, 2)
-            .appendValue(ChronoField.SECOND_OF_MINUTE, 2)
-            .toFormatter(Locale.US)
-
         val SAMPLE_SIZE_IN_BYTES_BY_ENCODING = mapOf(
             AudioFormat.ENCODING_PCM_8BIT to 1,
             AudioFormat.ENCODING_PCM_16BIT to 2,
@@ -322,7 +288,6 @@ class TakeRecorderRunnable private constructor(
         val AUDIO_POLL_DELAY = 40.milliseconds
 
         fun setUpNewThread(
-            context: Context,
             tracks: List<RecordingConfig.InputTrackConfig>,
             channelMask: ChannelMask,
             audioRecord: AudioRecord,
@@ -331,7 +296,6 @@ class TakeRecorderRunnable private constructor(
             threadName: String = "TakeRecorder"
         ): Pair<Thread, TakeRecorderRunnable> {
             val runnable = TakeRecorderRunnable(
-                context,
                 tracks,
                 channelMask,
                 audioRecord,
